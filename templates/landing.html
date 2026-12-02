@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="relative overflow-hidden">
+  <!-- Navigasi -->
+  <header class="max-w-6xl mx-auto px-6 pt-7 flex items-center justify-between">
+    <a href="/" class="flex items-center gap-3">
+      <span class="w-9 h-9 rounded-xl bg-obsidian text-gold grid place-items-center font-serif text-lg">C</span>
+      <span class="font-serif text-2xl tracking-tight">ClearSpend</span>
+    </a>
+    <nav class="flex items-center gap-6 text-sm text-stone-600">
+      <a href="#fitur" class="hidden sm:inline hover:text-obsidian transition">Fitur</a>
+      <a href="#cara" class="hidden sm:inline hover:text-obsidian transition">Cara Kerja</a>
+      <a href="/dashboard" class="px-4 py-2 rounded-full bg-obsidian text-white hover:bg-charcoal transition">Buka Dashboard</a>
+    </nav>
+  </header>
+
+  <!-- Hero editorial -->
+  <section class="max-w-6xl mx-auto px-6 pt-16 pb-20 grid lg:grid-cols-12 gap-12 items-center">
+    <div class="lg:col-span-7 fade-up">
+      <p class="text-xs uppercase tracking-[0.28em] text-gold font-semibold">Personal Finance · Edisi Mahasiswa</p>
+      <h1 class="font-serif text-5xl md:text-7xl leading-[1.02] tracking-tight mt-5">
+        Uang saku yang terasa <em class="gold-text not-italic">cukup</em>,<br class="hidden md:block"> sampai tanggal tua.
+      </h1>
+      <p class="mt-7 text-lg text-stone-600 max-w-xl leading-relaxed">
+        ClearSpend menjaga jatah jajan harianmu, mengingatkan tagihan kos &amp; langganan,
+        dan membaca struk QRIS secara otomatis. Tenang, rapi, tanpa ribet ngetik.
+      </p>
+      <div class="mt-9 flex flex-wrap items-center gap-3">
+        <a href="/dashboard" class="group px-6 py-3.5 rounded-full bg-obsidian text-white font-medium shadow-lift hover:bg-charcoal transition">
+          Mulai Atur Uang Saku <span class="inline-block transition group-hover:translate-x-1">→</span>
+        </a>
+        <a href="#fitur" class="px-6 py-3.5 rounded-full hairline bg-white text-obsidian font-medium hover:border-stone-400 transition">Jelajahi Fitur</a>
+      </div>
+      <div class="mt-10 flex items-center gap-8 text-sm text-stone-500">
+        <div><p class="font-serif text-3xl text-obsidian num">4</p><p>cara catat instan</p></div>
+        <div class="w-px h-10 bg-hairline"></div>
+        <div><p class="font-serif text-3xl text-obsidian num">0</p><p>server eksternal</p></div>
+        <div class="w-px h-10 bg-hairline"></div>
+        <div><p class="font-serif text-3xl text-obsidian num">100%</p><p>data di laptopmu</p></div>
+      </div>
+    </div>
+
+    <!-- Kartu obsidian (pratinjau) -->
+    <div class="lg:col-span-5 fade-up" style="animation-delay:.15s">
+      <div class="relative">
+        <div class="absolute -inset-6 bg-gradient-to-br from-gold/20 via-transparent to-jade/10 blur-2xl rounded-[2rem]"></div>
+        <div class="relative rounded-[1.75rem] bg-obsidian text-white p-8 shadow-lift grain overflow-hidden">
+          <div class="flex items-center justify-between text-xs uppercase tracking-[0.22em] text-stone-400">
+            <span>Sisa Jatah Jajan Hari Ini</span><span class="text-gold">●</span>
+          </div>
+          <p class="font-serif text-5xl mt-5 num">Rp 17.000</p>
+          <p class="text-stone-400 text-sm mt-2">dari target Rp 50.000 · terpakai 66%</p>
+          <div class="mt-6 h-1.5 rounded-full bg-white/10 overflow-hidden">
+            <div class="h-full w-2/3 rounded-full bg-gradient-to-r from-jade to-gold"></div>
+          </div>
+          <div class="mt-8 grid grid-cols-3 gap-3 text-xs">
+            <div class="rounded-xl bg-white/5 border border-white/10 p-3"><p class="text-stone-400">Saldo</p><p class="num mt-1 text-sm">Rp 1,2 jt</p></div>
+            <div class="rounded-xl bg-white/5 border border-white/10 p-3"><p class="text-stone-400">Tagihan</p><p class="num mt-1 text-sm">H-3 Kos</p></div>
+            <div class="rounded-xl bg-white/5 border border-white/10 p-3"><p class="text-stone-400">Skor</p><p class="num mt-1 text-sm text-gold">82 · Sehat</p></div>
+          </div>
+        </div>
+        <div class="glass hairline rounded-2xl px-4 py-3 shadow-soft absolute -bottom-6 -left-4 text-sm max-w-[16rem]">
+          ⚠️ Hati-hati, jatah jajanmu hari ini tinggal <b class="num">Rp 8.000</b> lagi.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4 cara input -->
+  <section id="cara" class="border-y border-hairline bg-white">
+    <div class="max-w-6xl mx-auto px-6 py-16">
+      <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <h2 class="font-serif text-4xl tracking-tight max-w-lg">Empat cara mencatat, <em class="text-gold">nol</em> drama ngetik.</h2>
+        <p class="text-stone-500 max-w-sm">Semua terhubung langsung ke backend Python — tersimpan permanen di SQLite lokalmu.</p>
+      </div>
+      <div class="mt-10 grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {% for icon, title, desc in [
+          ("🧾", "Scan Struk & QRIS", "Tekan Ctrl+V untuk paste screenshot GoPay, DANA, OVO, ShopeePay, atau unggah foto struk."),
+          ("☕", "Preset 1-Tap", "Kopi, makan kantin, ojol, parkir — sekali klik langsung tercatat dan saldo berkurang."),
+          ("🎙️", "Catat Pakai Suara", "Ucapkan “Beli ayam geprek dua puluh ribu”, otomatis jadi Rp 20.000 kategori Makan."),
+          ("⌘", "Quick-Bar Ctrl+K", "Ketik “Ayam geprek 20rb #makan @laparmata” ala Spotlight, Enter, selesai."),
+        ] %}
+        <div class="card p-6 shadow-soft hover:-translate-y-0.5 transition">
+          <div class="w-11 h-11 rounded-xl bg-alabaster hairline grid place-items-center text-xl">{{ icon }}</div>
+          <h3 class="mt-5 font-semibold text-lg">{{ title }}</h3>
+          <p class="mt-2 text-sm text-stone-500 leading-relaxed">{{ desc }}</p>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+
+  <!-- Fitur inti -->
+  <section id="fitur" class="max-w-6xl mx-auto px-6 py-20">
+    <p class="text-xs uppercase tracking-[0.28em] text-gold font-semibold">Fitur Inti</p>
+    <h2 class="font-serif text-4xl md:text-5xl tracking-tight mt-4 max-w-2xl">Dirancang dengan psikologi perilaku, bukan sekadar pencatat.</h2>
+    <div class="mt-12 grid md:grid-cols-3 gap-px bg-hairline rounded-2xl overflow-hidden hairline">
+      {% for no, title, desc in [
+        ("01", "Daily Budget Guard", "Batas jajan harian dengan notifikasi lembut di 80% dan peringatan tegas saat terlewati."),
+        ("02", "Tagihan Mendatang", "Hitung mundur H-sekian untuk kos, WiFi, kas himpunan, Spotify. Tandai lunas sekali klik."),
+        ("03", "Peta Aliran Uang", "Sankey cashflow dari uang saku ke tiap pos, menyorot pos yang paling boros."),
+        ("04", "Sebelum Checkout", "Harga barang diterjemahkan jadi “berapa hari jatah jajan” sebelum kamu menekan bayar."),
+        ("05", "Mood & Insight", "Tag Lapar Mata, Stres Tugas, Nugas di Kafe — lalu temukan kebocoran terbesarmu."),
+        ("06", "Mode Privasi", "Satu klik (Alt+P) menyamarkan semua nominal jadi Rp •••••• saat di kampus atau kafe."),
+      ] %}
+      <div class="bg-white p-8">
+        <p class="font-serif text-gold text-xl num">{{ no }}</p>
+        <h3 class="mt-4 font-semibold text-lg">{{ title }}</h3>
+        <p class="mt-2 text-sm text-stone-500 leading-relaxed">{{ desc }}</p>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <!-- Kutipan editorial -->
+  <section class="max-w-4xl mx-auto px-6 pb-24 text-center">
+    <p class="font-serif text-3xl md:text-4xl leading-snug tracking-tight">
+      “Bukan soal pelit. Soal tahu ke mana uangmu pergi —
+      <span class="gold-text">dan memilih dengan sadar.</span>”
+    </p>
+    <a href="/dashboard" class="inline-flex mt-10 px-7 py-4 rounded-full bg-obsidian text-white font-medium shadow-lift hover:bg-charcoal transition">Masuk ke Dashboard →</a>
+  </section>
+
+  <footer class="border-t border-hairline">
+    <div class="max-w-6xl mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-sm text-stone-500">
+      <p><span class="font-serif text-obsidian">ClearSpend</span> · Quiet luxury for student finance.</p>
+      <p>Dibangun dengan FastAPI · SQLite · Tailwind</p>
+    </div>
+  </footer>
+</div>
+{% endblock %}
