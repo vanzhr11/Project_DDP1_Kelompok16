@@ -1,1 +1,20 @@
+# Python
 __pycache__/
+*.py[cod]
+*.egg-info/
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Database lokal (dibuat otomatis saat aplikasi jalan)
+*.db
+*.sqlite3
+
+# Editor & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.env
