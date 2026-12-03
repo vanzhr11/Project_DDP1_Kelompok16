@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}ClearSpend — Keuangan Mahasiswa yang Tenang{% endblock %}</title>
+  <meta name="description" content="ClearSpend: ruang kerja keuangan pribadi untuk mahasiswa. Atur uang saku, cegah boncos, catat jajan tanpa ribet.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%23121316'/><text x='50%25' y='58%25' text-anchor='middle' font-family='Georgia,serif' font-size='34' fill='%23C5A059'>C</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            alabaster: '#FAF9F6',
+            obsidian: '#121316',
+            charcoal: '#1C1D21',
+            gold: '#C5A059',
+            goldbright: '#D4AF37',
+            jade: '#059669',
+            crimson: '#DC2626',
+            amberwarm: '#D97706',
+            hairline: '#E7E5E4',
+          },
+          fontFamily: {
+            serif: ['"Playfair Display"', 'Georgia', 'serif'],
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+          },
+          boxShadow: {
+            soft: '0 1px 2px rgba(18,19,22,0.04), 0 8px 24px -12px rgba(18,19,22,0.10)',
+            lift: '0 2px 4px rgba(18,19,22,0.06), 0 24px 48px -24px rgba(18,19,22,0.35)',
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    :root { color-scheme: light; }
+    html { -webkit-font-smoothing: antialiased; }
+    body { background: #FAF9F6; color: #121316; font-family: "Plus Jakarta Sans", system-ui, sans-serif; }
+    .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+    .hairline { border: 1px solid #E7E5E4; }
+    .card { background: #FFFFFF; border: 1px solid #E7E5E4; border-radius: 1rem; }
+    .grain { background-image: radial-gradient(circle at 20% 0%, rgba(197,160,89,0.18), transparent 45%),
+                              radial-gradient(circle at 100% 100%, rgba(5,150,105,0.12), transparent 40%); }
+    .gold-text { background: linear-gradient(120deg, #E9D5A1 0%, #C5A059 45%, #A67C2E 100%);
+                 -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .glass { background: rgba(255,255,255,0.72); backdrop-filter: blur(14px) saturate(160%);
+             -webkit-backdrop-filter: blur(14px) saturate(160%); }
+    .fade-up { animation: fadeUp .6s cubic-bezier(.2,.7,.2,1) both; }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+    ::selection { background: rgba(197,160,89,0.3); }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-thumb { background: #E7E5E4; border-radius: 999px; border: 3px solid #FAF9F6; }
+    [hidden] { display: none !important; }
+  </style>
+  {% block head %}{% endblock %}
+</head>
+<body class="min-h-screen">
+  {% block content %}{% endblock %}
+  {% block scripts %}{% endblock %}
+</body>
+</html>
