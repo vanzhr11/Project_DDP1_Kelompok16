@@ -493,3 +493,349 @@ def reset_data(db: Session, with_demo: bool = False) -> dict:
         db.add_all(_build_seed_bills(today))
         db.commit()
     return {"removed": removed, "with_demo": with_demo}
+
+
+# ---------------------------------------------------------------------------
+# Parser angka & kalimat (Quick-Bar Ctrl+K dan Voice Input)
+# ---------------------------------------------------------------------------
+_UNITS = {
+    "nol": 0, "kosong": 0, "satu": 1, "dua": 2, "tiga": 3, "empat": 4, "lima": 5,
+    "enam": 6, "tujuh": 7, "delapan": 8, "sembilan": 9,
+}
+_NUMBER_WORDS = set(_UNITS) | {
+    "sepuluh", "sebelas", "seratus", "seribu", "sejuta", "setengah",
+    "belas", "puluh", "ratus", "ribu", "rb", "juta", "jt", "k",
+}
+_FILLER_WORDS = {"rp", "rupiah", "idr", "harga", "seharga", "sebesar", "total"}
+
+CATEGORY_TAGS = {
+    "makan": "Makan", "makanan": "Makan", "food": "Makan", "jajan": "Makan", "minum": "Makan",
+    "kopi": "Kopi & Nongkrong", "ngopi": "Kopi & Nongkrong", "nongkrong": "Kopi & Nongkrong",
+    "kafe": "Kopi & Nongkrong", "cafe": "Kopi & Nongkrong",
+    "transport": "Transportasi", "transportasi": "Transportasi", "ojol": "Transportasi",
+    "bensin": "Transportasi", "parkir": "Transportasi", "ojek": "Transportasi",
+    "kos": "Kos", "kost": "Kos", "kosan": "Kos",
+    "print": "Tugas & Print", "tugas": "Tugas & Print", "fotokopi": "Tugas & Print", "kuliah": "Tugas & Print",
+    "langganan": "Langganan", "subs": "Langganan", "wifi": "Langganan", "pulsa": "Langganan", "kuota": "Langganan",
+    "belanja": "Belanja", "shopping": "Belanja", "checkout": "Belanja",
+    "hiburan": "Hiburan", "nonton": "Hiburan", "game": "Hiburan",
+    "tabungan": "Tabungan", "nabung": "Tabungan", "lainnya": "Lainnya", "lain": "Lainnya",
+}
+INCOME_TAGS = {
+    "uangsaku": "Uang Saku", "kiriman": "Uang Saku", "saku": "Uang Saku",
+    "gaji": "Part-time", "parttime": "Part-time", "freelance": "Part-time",
+    "beasiswa": "Beasiswa", "pemasukan": "Pemasukan Lain", "income": "Pemasukan Lain", "masuk": "Pemasukan Lain",
+}
+MOOD_TAGS = {
+    "butuh": "Butuh", "perlu": "Butuh", "penting": "Butuh",
+    "laparmata": "Lapar Mata", "impulsif": "Lapar Mata", "khilaf": "Lapar Mata",
+    "nugas": "Nugas di Kafe", "nugasdikafe": "Nugas di Kafe", "wfc": "Nugas di Kafe",
+    "traktir": "Traktir/Nongkrong", "nongkrong": "Traktir/Nongkrong", "traktirnongkrong": "Traktir/Nongkrong",
+    "stres": "Stres Tugas", "stress": "Stres Tugas", "strestugas": "Stres Tugas", "deadline": "Stres Tugas",
+}
+CATEGORY_KEYWORDS = {
+    "Kos": ["kos", "kost", "kontrakan", "sewa kamar", "listrik kos", "token listrik"],
+    "Kopi & Nongkrong": ["kopi", "coffee", "kafe", "cafe", "latte", "americano", "espresso", "matcha", "starbucks",
+                         "janji jiwa", "kenangan", "fore", "tomoro", "point coffee", "nongkrong", "boba", "chatime"],
+    "Makan": ["makan", "nasi", "ayam", "geprek", "bakso", "mie", "soto", "padang", "warteg", "seblak", "martabak",
+              "sate", "pecel", "lele", "bubur", "gorengan", "roti", "kantin", "warmindo", "indomie", "es teh",
+              "teh", "jus", "snack", "pizza", "burger", "kfc", "mcd", "mcdonald", "hokben", "richeese", "gofood",
+              "grabfood", "shopeefood", "sarapan", "lauk", "minum", "air mineral", "galon", "bakmi", "dimsum"],
+    "Transportasi": ["ojek", "ojol", "gojek", "goride", "grab", "maxim", "gocar", "grabcar", "bensin",
+                     "pertalite", "pertamax", "spbu", "parkir", "busway", "transjakarta", "krl", "kereta",
+                     "angkot", "bus", "tol", "e-money", "flazz"],
+    "Tugas & Print": ["print", "fotokopi", "fotocopy", "jilid", "modul", "buku", "atk", "pulpen", "kertas",
+                      "laporan", "praktikum", "makalah", "skripsi", "tinta", "map"],
+    "Langganan": ["spotify", "netflix", "youtube", "icloud", "google one", "canva", "chatgpt", "wifi",
+                  "internet", "kuota", "pulsa", "paket data", "indihome", "langganan", "disney", "vidio"],
+    "Belanja": ["shopee", "tokopedia", "lazada", "tiktok shop", "baju", "kaos", "celana", "sepatu", "skincare",
+                "sabun", "shampo", "indomaret", "alfamart", "alfamidi", "minimarket", "checkout", "case hp",
+                "deterjen", "laundry", "kosmetik"],
+    "Hiburan": ["nonton", "bioskop", "cgv", "xxi", "cinepolis", "karaoke", "game", "steam", "top up",
+                "diamond", "konser", "tiket"],
+    "Tabungan": ["tabungan", "nabung", "investasi", "reksadana", "deposito", "emas"],
+}
+_LEADING_VERBS = {"beli", "membeli", "bayar", "bayarin", "jajan", "buat", "untuk", "tadi", "habis", "abis",
+                  "aku", "saya", "gue", "gw", "catat", "tolong", "barusan", "pengeluaran", "keluar", "dapat",
+                  "dapet", "terima"}
+
+
+def _to_number(raw: str, suffix: str = "") -> float:
+    """Konversi string angka gaya Indonesia: '20.000', '1,5', '20000,00'."""
+    s = raw.strip()
+    suffix = (suffix or "").lower()
+    if suffix:
+        if re.fullmatch(r"\d{1,3}([.,]\d{3})+", s):
+            s = re.sub(r"[.,]", "", s)
+        else:
+            s = s.replace(",", ".")
+            if s.count(".") > 1:
+                s = s.replace(".", "")
+        try:
+            base = float(s)
+        except ValueError:
+            return 0
+        mult = 1000 if suffix in ("rb", "ribu", "k", "rbu") else 1_000_000
+        return base * mult
+    # tanpa satuan
+    s = re.sub(r"[.,]\d{2}$", "", s) if re.search(r"\d[.,]\d{3}[.,]\d{2}$", s) else s
+    if re.fullmatch(r"\d{1,3}([.,]\d{3})+", s):
+        s = re.sub(r"[.,]", "", s)
+    s = s.replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return 0
+
+
+def words_to_number(tokens: list) -> float:
+    """['dua','puluh','lima','ribu'] -> 25000. Mendukung digit campuran ('20','ribu')."""
+    total = 0.0
+    group = 0.0
+    small = 0.0
+    for tok in tokens:
+        w = tok.lower()
+        if re.fullmatch(r"\d+(?:[.,]\d+)*", w):
+            small = _to_number(w)
+        elif w in _UNITS:
+            small = _UNITS[w]
+        elif w == "setengah":
+            small = 0.5
+        elif w == "sepuluh":
+            group += 10
+        elif w == "sebelas":
+            group += 11
+        elif w == "seratus":
+            group += 100
+        elif w == "belas":
+            group += 10 + small
+            small = 0
+        elif w == "puluh":
+            group += small * 10
+            small = 0
+        elif w == "ratus":
+            group += (small or 1) * 100
+            small = 0
+        elif w in ("ribu", "rb", "k"):
+            total += ((group + small) or 1) * 1000
+            group = small = 0
+        elif w == "seribu":
+            total += 1000
+        elif w in ("juta", "jt"):
+            total += ((group + small) or 1) * 1_000_000
+            group = small = 0
+        elif w == "sejuta":
+            total += 1_000_000
+    return total + group + small
+
+
+def _tokenize(text: str) -> list:
+    # pisahkan '20rb' -> '20','rb' agar seragam
+    text = re.sub(r"(\d)\s*(rb|ribu|rbu|k|jt|juta)\b", r"\1 \2", text, flags=re.I)
+    return re.findall(r"[#@+]?[\w./,'-]+", text)
+
+
+def _is_number_token(tok: str) -> bool:
+    w = tok.lower().strip(".,")
+    return bool(re.fullmatch(r"\d+(?:[.,]\d+)*", w)) or w in _NUMBER_WORDS
+
+
+def extract_amount(text: str):
+    """Cari nominal di kalimat. Return (nilai_int, [indeks_token_yang_dipakai], tokens)."""
+    tokens = _tokenize(text)
+    spans = []
+    i = 0
+    while i < len(tokens):
+        if _is_number_token(tokens[i]) and not tokens[i].startswith(("#", "@")):
+            j = i
+            while j < len(tokens) and (_is_number_token(tokens[j]) or tokens[j].lower() in _FILLER_WORDS):
+                j += 1
+            words = [t.strip(".,").lower() for t in tokens[i:j] if t.lower() not in _FILLER_WORDS]
+            # 'k' sendirian / kata satuan tanpa angka bukan nominal
+            if any(_is_number_token(w) and w not in ("k", "rb", "jt", "ribu", "juta", "belas", "puluh", "ratus")
+                   for w in words):
+                value = words_to_number(words)
+                spans.append((value, list(range(i, j))))
+            i = j
+        else:
+            i += 1
+    # Sertakan kata 'rp' tepat sebelum angka
+    if not spans:
+        return 0, [], tokens
+    value, idx = max(spans, key=lambda s: s[0])
+    if idx and idx[0] > 0 and tokens[idx[0] - 1].lower() in _FILLER_WORDS:
+        idx = [idx[0] - 1] + idx
+    value = int(round(value))
+    # Angka kecil tanpa satuan ("parkir 2") dianggap ribuan.
+    if 0 < value < 1000:
+        value *= 1000
+    return value, idx, tokens
+
+
+def guess_category(text: str, default: str = "Lainnya") -> str:
+    t = (text or "").lower()
+    best, best_len = default, 0
+    for cat, words in CATEGORY_KEYWORDS.items():
+        for w in words:
+            if re.search(r"(?<![a-z])" + re.escape(w) + r"(?![a-z])", t) and len(w) > best_len:
+                best, best_len = cat, len(w)
+    return best
+
+
+def _clean_title(tokens: list, drop: set) -> str:
+    words = [t for k, t in enumerate(tokens) if k not in drop and not t.startswith(("#", "@"))]
+    words = [w.lstrip("+") for w in words if w.lstrip("+")]
+    while words and words[0].lower() in _LEADING_VERBS:
+        words.pop(0)
+    while words and words[-1].lower() in {"rp", "rupiah", "seharga", "harga", "sebesar"}:
+        words.pop()
+    title = " ".join(words).strip(" -,.")
+    return (title[:1].upper() + title[1:]) if title else ""
+
+
+def parse_quick_command(text: str) -> dict:
+    """Contoh: 'Ayam geprek 20rb #makan @laparmata' -> transaksi siap simpan."""
+    raw = (text or "").strip()
+    amount, idx, tokens = extract_amount(raw)
+    tags = [t[1:].lower() for t in tokens if t.startswith("#")]
+    moods = [t[1:].lower() for t in tokens if t.startswith("@")]
+
+    type_ = "expense"
+    category = None
+    for tag in tags:
+        key = re.sub(r"[^a-z]", "", tag)
+        if key in INCOME_TAGS:
+            type_, category = "income", INCOME_TAGS[key]
+        elif key in CATEGORY_TAGS and category is None:
+            category = CATEGORY_TAGS[key]
+    low = raw.lower()
+    if raw.startswith("+") or re.search(r"\b(gaji|kiriman|uang saku|dapat|dapet|terima|transferan masuk)\b", low):
+        type_ = "income"
+    if type_ == "income" and category not in INCOME_CATEGORIES:
+        if re.search(r"gaji|part.?time|freelance|honor", low):
+            category = "Part-time"
+        elif "beasiswa" in low:
+            category = "Beasiswa"
+        elif re.search(r"kiriman|saku|ortu|orang tua|mama|papa|ibu|ayah", low):
+            category = "Uang Saku"
+        else:
+            category = "Pemasukan Lain"
+
+    mood = None
+    for m in moods:
+        key = re.sub(r"[^a-z]", "", m)
+        if key in MOOD_TAGS:
+            mood = MOOD_TAGS[key]
+            break
+
+    title = _clean_title(tokens, set(idx))
+    if category is None:
+        category = guess_category(title or raw)
+    if not title:
+        title = category
+
+    return {
+        "title": title,
+        "amount": amount,
+        "type": type_,
+        "category": category,
+        "mood": mood,
+        "valid": amount > 0,
+        "message": None if amount > 0 else "Nominal belum terbaca. Contoh: 'Ayam geprek 20rb #makan @laparmata'",
+    }
+
+
+def parse_voice_text(text: str) -> dict:
+    """Ucapan bebas: 'Beli ayam geprek dua puluh ribu' -> 20000, kategori Makan."""
+    cleaned = (text or "").strip()
+    # Hilangkan kata 'koma' dari hasil dikte -> '1 koma 5 juta' = '1,5 juta'
+    cleaned = re.sub(r"(\d)\s+koma\s+(\d)", r"\1,\2", cleaned, flags=re.I)
+    result = parse_quick_command(cleaned)
+    # Tebak mood dari ucapan
+    low = cleaned.lower()
+    if result["mood"] is None:
+        if re.search(r"lapar mata|khilaf|iseng|diskon|promo", low):
+            result["mood"] = "Lapar Mata"
+        elif re.search(r"traktir|nongkrong|patungan", low):
+            result["mood"] = "Traktir/Nongkrong"
+        elif re.search(r"nugas|ngerjain tugas", low):
+            result["mood"] = "Nugas di Kafe"
+        elif re.search(r"stres|stress|deadline|pusing", low):
+            result["mood"] = "Stres Tugas"
+    result["transcript"] = text
+    if not result["valid"]:
+        result["message"] = "Nominal belum terdengar jelas. Coba ucapkan: 'Beli ayam geprek dua puluh ribu'."
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Tagihan mendatang
+# ---------------------------------------------------------------------------
+def bill_to_dict(b: Bill, today: dt.date = None) -> dict:
+    today = today or dt.date.today()
+    days_left = (b.due_date - today).days
+    if b.is_paid:
+        countdown, urgency = "Lunas", "paid"
+    elif days_left < 0:
+        countdown, urgency = f"Terlambat {abs(days_left)} hari", "overdue"
+    elif days_left == 0:
+        countdown, urgency = "Hari ini", "today"
+    else:
+        countdown = f"H-{days_left}"
+        urgency = "soon" if days_left <= 3 else ("week" if days_left <= 7 else "later")
+    return {
+        "id": b.id,
+        "name": b.name,
+        "amount": b.amount,
+        "due_date": b.due_date.isoformat(),
+        "due_label": format_tanggal(b.due_date),
+        "category": b.category,
+        "emoji": CATEGORY_EMOJI.get(b.category, "✨"),
+        "is_recurring": bool(b.is_recurring),
+        "is_paid": bool(b.is_paid),
+        "days_left": days_left,
+        "countdown": countdown,
+        "urgency": urgency,
+    }
+
+
+def bills_overview(db: Session) -> dict:
+    today = dt.date.today()
+    unpaid = db.query(Bill).filter(Bill.is_paid.is_(False)).order_by(Bill.due_date.asc()).all()
+    paid = db.query(Bill).filter(Bill.is_paid.is_(True)).order_by(Bill.paid_at.desc()).limit(8).all()
+    horizon = today + dt.timedelta(days=30)
+    reserved = sum(b.amount for b in unpaid if b.due_date <= horizon)
+    return {
+        "upcoming": [bill_to_dict(b, today) for b in unpaid],
+        "paid": [bill_to_dict(b, today) for b in paid],
+        "reserved_30d": reserved,
+        "total_unpaid": sum(b.amount for b in unpaid),
+        "overdue_count": sum(1 for b in unpaid if b.due_date < today),
+        "due_this_week": sum(1 for b in unpaid if 0 <= (b.due_date - today).days <= 7),
+    }
+
+
+def pay_bill(db: Session, bill: Bill) -> Transaction:
+    """Tandai lunas -> catat ke pengeluaran -> buat tagihan bulan depan (jika rutin)."""
+    today = dt.date.today()
+    trx = Transaction(
+        date=today, title=bill.name, amount=bill.amount, type="expense",
+        category=bill.category, mood="Butuh", source="bill",
+        note=f"Pelunasan tagihan jatuh tempo {format_tanggal(bill.due_date)}",
+    )
+    db.add(trx)
+    db.flush()
+    bill.is_paid = True
+    bill.paid_at = dt.datetime.now()
+    bill.transaction_id = trx.id
+    if bill.is_recurring:
+        db.add(Bill(name=bill.name, amount=bill.amount, due_date=add_months(bill.due_date, 1),
+                    category=bill.category, is_recurring=True))
+    db.commit()
+    db.refresh(trx)
+    return trx
+
+
+def preset_to_dict(p: Preset) -> dict:
+    return {"id": p.id, "label": p.label, "emoji": p.emoji, "amount": p.amount,
+            "category": p.category, "mood": p.mood, "sort_order": p.sort_order}
