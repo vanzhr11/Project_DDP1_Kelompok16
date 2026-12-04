@@ -20,6 +20,7 @@ from models import Transaction
 from fastapi import HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+from models import Bill, Preset
 
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -62,12 +63,6 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
         "moods": utils.MOODS,
         "category_emoji": utils.CATEGORY_EMOJI,
     }
-    rows = db.query(Transaction).order_by(Transaction.date.desc(), Transaction.id.desc()).limit(8).all()
-    today_spent = sum(
-        t.amount for t in db.query(Transaction).filter(Transaction.date == today).all()
-        if t.type == "expense" and t.category not in utils.NON_DAILY_CATEGORIES
-    )
-    context.update({"recent": rows, "today_spent": today_spent})
     return templates.TemplateResponse(request, "dashboard.html", context)
 
 
@@ -208,6 +203,9 @@ def delete_transaction(tx_id: int, db: Session = Depends(get_db)):
     trx = db.get(Transaction, tx_id)
     if trx is None:
         raise HTTPException(status_code=404, detail="Transaksi tidak ditemukan")
+    linked = db.query(Bill).filter(Bill.transaction_id == tx_id).first()
+    if linked is not None:
+        linked.transaction_id = None
     db.delete(trx)
     db.commit()
     return {"deleted": tx_id, "daily": utils.daily_status(db)}
@@ -237,3 +235,133 @@ def export_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# ---------------------------------------------------------------------------
+# API: input cepat (preset 1-tap, Quick-Bar Ctrl+K, voice) & tagihan
+# ---------------------------------------------------------------------------
+class TextIn(BaseModel):
+    text: str = Field(..., min_length=1, max_length=300)
+
+
+class PresetIn(BaseModel):
+    label: str = Field(..., min_length=1, max_length=40)
+    emoji: str = Field("✨", max_length=8)
+    amount: int = Field(..., gt=0, le=100_000_000)
+    category: str = "Lainnya"
+    mood: Optional[str] = None
+
+
+class BillIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    amount: int = Field(..., gt=0, le=1_000_000_000)
+    due_date: dt.date
+    category: str = "Langganan"
+    is_recurring: bool = True
+
+
+@app.get("/api/presets")
+def list_presets(db: Session = Depends(get_db)):
+    rows = db.query(Preset).order_by(Preset.sort_order.asc(), Preset.id.asc()).all()
+    return [utils.preset_to_dict(p) for p in rows]
+
+
+@app.post("/api/presets", status_code=201)
+def create_preset(payload: PresetIn, db: Session = Depends(get_db)):
+    last = db.query(Preset).order_by(Preset.sort_order.desc()).first()
+    preset = Preset(
+        label=payload.label.strip(),
+        emoji=(payload.emoji or "✨").strip() or "✨",
+        amount=payload.amount,
+        category=payload.category if payload.category in utils.EXPENSE_CATEGORIES else "Lainnya",
+        mood=payload.mood if payload.mood in utils.MOODS else None,
+        sort_order=(last.sort_order + 1) if last else 1,
+    )
+    db.add(preset)
+    db.commit()
+    db.refresh(preset)
+    return utils.preset_to_dict(preset)
+
+
+@app.delete("/api/presets/{preset_id}")
+def delete_preset(preset_id: int, db: Session = Depends(get_db)):
+    preset = db.get(Preset, preset_id)
+    if preset is None:
+        raise HTTPException(status_code=404, detail="Preset tidak ditemukan")
+    db.delete(preset)
+    db.commit()
+    return {"deleted": preset_id}
+
+
+@app.post("/api/presets/{preset_id}/use", status_code=201)
+def use_preset(preset_id: int, mood: Optional[str] = None, db: Session = Depends(get_db)):
+    preset = db.get(Preset, preset_id)
+    if preset is None:
+        raise HTTPException(status_code=404, detail="Preset tidak ditemukan")
+    data = TransactionIn(title=preset.label, amount=preset.amount, category=preset.category,
+                         mood=mood or preset.mood, source="preset")
+    return _create_transaction(db, data)
+
+
+@app.post("/api/parse/quick")
+def parse_quick(payload: TextIn):
+    return utils.parse_quick_command(payload.text)
+
+
+@app.post("/api/quick-add", status_code=201)
+def quick_add(payload: TextIn, db: Session = Depends(get_db)):
+    parsed = utils.parse_quick_command(payload.text)
+    if not parsed["valid"]:
+        raise HTTPException(status_code=422, detail=parsed["message"])
+    data = TransactionIn(title=parsed["title"], amount=parsed["amount"], type=parsed["type"],
+                         category=parsed["category"], mood=parsed["mood"], source="quickbar")
+    result = _create_transaction(db, data)
+    result["parsed"] = parsed
+    return result
+
+
+@app.post("/api/parse/voice")
+def parse_voice(payload: TextIn):
+    return utils.parse_voice_text(payload.text)
+
+
+@app.get("/api/bills")
+def list_bills(db: Session = Depends(get_db)):
+    return utils.bills_overview(db)
+
+
+@app.post("/api/bills", status_code=201)
+def create_bill(payload: BillIn, db: Session = Depends(get_db)):
+    bill = Bill(
+        name=payload.name.strip(),
+        amount=payload.amount,
+        due_date=payload.due_date,
+        category=payload.category if payload.category in utils.EXPENSE_CATEGORIES else "Lainnya",
+        is_recurring=payload.is_recurring,
+    )
+    db.add(bill)
+    db.commit()
+    db.refresh(bill)
+    return utils.bill_to_dict(bill)
+
+
+@app.post("/api/bills/{bill_id}/pay")
+def pay_bill(bill_id: int, db: Session = Depends(get_db)):
+    bill = db.get(Bill, bill_id)
+    if bill is None:
+        raise HTTPException(status_code=404, detail="Tagihan tidak ditemukan")
+    if bill.is_paid:
+        raise HTTPException(status_code=409, detail="Tagihan ini sudah lunas")
+    trx = utils.pay_bill(db, bill)
+    return {"transaction": utils.transaction_to_dict(trx), "bills": utils.bills_overview(db),
+            "daily": utils.daily_status(db)}
+
+
+@app.delete("/api/bills/{bill_id}")
+def delete_bill(bill_id: int, db: Session = Depends(get_db)):
+    bill = db.get(Bill, bill_id)
+    if bill is None:
+        raise HTTPException(status_code=404, detail="Tagihan tidak ditemukan")
+    db.delete(bill)
+    db.commit()
+    return {"deleted": bill_id}
