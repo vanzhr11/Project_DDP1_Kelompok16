@@ -39,9 +39,13 @@
       <div class="inline-flex items-center gap-1 p-1 rounded-full bg-stone-100/70 hairline text-sm whitespace-nowrap">
         <button class="tab-btn active px-3.5 py-1.5 rounded-full border border-transparent" data-tab="ringkasan">Ringkasan</button>
         <button class="tab-btn px-3.5 py-1.5 rounded-full border border-transparent" data-tab="transaksi">Transaksi</button>
+        <button class="tab-btn px-3.5 py-1.5 rounded-full border border-transparent" data-tab="tagihan">Tagihan</button>
       </div>
     </nav>
     <div class="flex items-center gap-2 shrink-0">
+      <button id="openQuickbar" class="hidden md:flex items-center gap-2 text-sm text-stone-500 btn-ghost !py-1.5" title="Quick-Bar">
+        <span>Catat cepat</span><kbd>Ctrl</kbd><kbd>K</kbd>
+      </button>
       <button id="privacyBtn" class="w-9 h-9 grid place-items-center rounded-full hairline bg-white hover:border-stone-400 transition" title="Mode Privasi (Alt+P)">
         <svg id="eyeOpen" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
         <svg id="eyeClosed" hidden width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
@@ -107,6 +111,8 @@
         <div class="mt-6 space-y-3 text-sm">
           <div class="flex justify-between"><span class="text-stone-500">Uang masuk</span><span id="monthIncome" class="num text-jade font-medium" data-money="0">Rp 0</span></div>
           <div class="flex justify-between"><span class="text-stone-500">Uang keluar</span><span id="monthExpense" class="num font-medium" data-money="0">Rp 0</span></div>
+          <div class="flex justify-between"><span class="text-stone-500">Diamankan untuk tagihan</span><span id="monthReserved" class="num text-amberwarm font-medium" data-money="0">Rp 0</span></div>
+          <div class="pt-3 border-t border-hairline flex justify-between"><span class="font-medium">Aman dibelanjakan</span><span id="monthSafe" class="num font-semibold" data-money="0">Rp 0</span></div>
         </div>
       </div>
     </div>
@@ -119,10 +125,20 @@
           <h2 class="font-serif text-2xl mt-1">Tanpa ribet ngetik.</h2>
         </div>
         <div class="flex flex-wrap gap-2">
+          <button id="voiceBtn" class="btn-ghost text-sm flex items-center gap-2">🎙️ Catat Pakai Suara</button>
+          <button id="quickbarBtn2" class="btn-ghost text-sm flex items-center gap-2">⌘ Quick-Bar <kbd>Ctrl</kbd><kbd>K</kbd></button>
           <button id="toggleManual" class="btn-primary text-sm">+ Catat Manual</button>
         </div>
       </div>
 
+      <!-- Preset 1-tap -->
+      <div class="mt-6">
+        <div class="flex items-center justify-between">
+          <p class="text-sm text-stone-500">Sekali klik langsung tercatat</p>
+          <button id="managePresets" class="text-xs text-stone-500 hover:text-obsidian underline underline-offset-4">Atur preset</button>
+        </div>
+        <div id="presetList" class="mt-3 flex flex-wrap gap-2.5"></div>
+      </div>
 
 
       <!-- Form manual -->
@@ -168,6 +184,16 @@
       </div>
 
       <div class="space-y-6">
+        <!-- Tagihan mendatang (mini) -->
+        <div class="card p-6 shadow-soft">
+          <div class="flex items-center justify-between">
+            <p class="label">Tagihan Mendatang</p>
+            <button class="text-xs text-stone-500 hover:text-obsidian" data-goto="tagihan">Kelola →</button>
+          </div>
+          <p class="text-sm text-stone-500 mt-3">Amankan dana</p>
+          <p id="billsReservedMini" class="font-serif text-3xl num" data-money="0">Rp 0</p>
+          <ul id="billsMini" class="mt-4 space-y-3"></ul>
+        </div>
         <div class="card p-6 shadow-soft">
           <p class="label">Segera Hadir</p>
           <p class="text-sm text-stone-500 mt-3 leading-relaxed">Scan struk QRIS, peta aliran uang, insight kebocoran, dan kalkulator “Sebelum Checkout” sedang disiapkan tim.</p>
@@ -229,6 +255,41 @@
     </div>
   </section>
 
+  <!-- ======================= TAB: TAGIHAN ======================= -->
+  <section data-panel="tagihan" hidden class="space-y-6">
+    <div>
+      <p class="label">Upcoming Bills</p>
+      <h2 class="font-serif text-3xl mt-1">Tagihan Mendatang</h2>
+    </div>
+    <div class="grid sm:grid-cols-3 gap-4">
+      <div class="rounded-2xl bg-obsidian text-white p-6 shadow-lift grain">
+        <p class="text-[11px] uppercase tracking-[0.22em] text-stone-400">Dana harus diamankan (30 hari)</p>
+        <p id="billsReserved" class="font-serif text-3xl mt-3 num text-gold" data-money="0">Rp 0</p>
+        <p class="text-xs text-stone-400 mt-2">Jangan dipakai jajan, ya.</p>
+      </div>
+      <div class="card p-6"><p class="label">Jatuh tempo ≤ 7 hari</p><p id="billsWeek" class="font-serif text-3xl mt-3 num">0</p></div>
+      <div class="card p-6"><p class="label">Terlambat</p><p id="billsOverdue" class="font-serif text-3xl mt-3 num text-crimson">0</p></div>
+    </div>
+    <div class="grid lg:grid-cols-3 gap-6">
+      <div class="lg:col-span-2 card p-6 shadow-soft">
+        <p class="label">Belum Lunas</p>
+        <ul id="billsList" class="mt-4 divide-y divide-hairline"></ul>
+        <details class="mt-5">
+          <summary class="text-sm text-stone-500 cursor-pointer">Riwayat lunas</summary>
+          <ul id="billsPaid" class="mt-3 space-y-2 text-sm"></ul>
+        </details>
+      </div>
+      <form id="billForm" class="card p-6 shadow-soft space-y-4 h-fit">
+        <p class="label">Tambah Tagihan</p>
+        <input name="name" class="field" placeholder="mis. Patungan WiFi" required maxlength="80">
+        <input name="amount" class="field num" placeholder="Rp 0" inputmode="numeric" data-rupiah required>
+        <input name="due_date" type="date" class="field" required>
+        <select name="category" class="field"></select>
+        <label class="flex items-center gap-2 text-sm text-stone-600"><input type="checkbox" name="is_recurring" checked class="accent-[#121316]"> Berulang tiap bulan</label>
+        <button class="btn-primary w-full">Simpan Tagihan</button>
+      </form>
+    </div>
+  </section>
 
 </main>
 
@@ -255,6 +316,73 @@
   </form>
 </div>
 
+<div id="modal-quickbar" class="modal fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0 bg-obsidian/40 backdrop-blur-sm" data-close></div>
+  <div class="relative mx-auto mt-28 w-[min(92vw,620px)] card shadow-lift overflow-hidden">
+    <div class="flex items-center gap-3 px-5 border-b border-hairline">
+      <span class="text-stone-400">⌘</span>
+      <input id="quickInput" class="flex-1 py-5 outline-none text-lg bg-transparent" placeholder="Ayam geprek 20rb #makan @laparmata" autocomplete="off">
+      <kbd>Esc</kbd>
+    </div>
+    <div id="quickPreview" class="px-5 py-4 text-sm text-stone-500 min-h-[64px]">Ketik transaksi, lalu tekan <kbd>Enter</kbd>.</div>
+    <div class="px-5 py-3 bg-alabaster border-t border-hairline text-xs text-stone-500 flex flex-wrap gap-x-5 gap-y-1">
+      <span><b>#kategori</b> makan, kopi, ojol, print, kos, belanja</span>
+      <span><b>@mood</b> butuh, laparmata, nugas, traktir, stres</span>
+      <span><b>+</b> di depan = pemasukan</span>
+    </div>
+  </div>
+</div>
+
+<div id="modal-voice" class="modal fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0 bg-obsidian/40 backdrop-blur-sm" data-close></div>
+  <div class="relative mx-auto mt-24 w-[min(92vw,480px)] card p-7 shadow-lift text-center">
+    <p class="label">Voice Input</p>
+    <button id="micBtn" type="button" class="mt-5 w-20 h-20 rounded-full bg-obsidian text-white text-3xl grid place-items-center mx-auto">🎙️</button>
+    <p id="voiceStatus" class="mt-4 text-sm text-stone-500">Klik mikrofon lalu ucapkan, mis. “Beli ayam geprek dua puluh ribu”.</p>
+    <div class="mt-5 flex gap-2">
+      <input id="voiceText" class="field" placeholder="…atau ketik kalimatnya di sini">
+      <button id="voiceProcess" type="button" class="btn-primary shrink-0">Proses</button>
+    </div>
+  </div>
+</div>
+
+<div id="modal-presets" class="modal fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0 bg-obsidian/40 backdrop-blur-sm" data-close></div>
+  <div class="relative mx-auto mt-20 w-[min(92vw,520px)] card p-7 shadow-lift">
+    <p class="label">Preset 1-Tap</p>
+    <h3 class="font-serif text-2xl mt-1">Atur tombol cepat</h3>
+    <ul id="presetManageList" class="mt-4 divide-y divide-hairline max-h-60 overflow-y-auto"></ul>
+    <form id="presetForm" class="mt-5 grid grid-cols-6 gap-3">
+      <input name="emoji" class="field col-span-1 text-center" value="✨" maxlength="8">
+      <input name="label" class="field col-span-3" placeholder="Nama, mis. Galon" required maxlength="40">
+      <input name="amount" class="field col-span-2 num" placeholder="Rp 0" inputmode="numeric" data-rupiah required>
+      <select name="category" class="field col-span-3"></select>
+      <select name="mood" class="field col-span-3"><option value="">Tanpa mood</option></select>
+      <div class="col-span-6 flex justify-end gap-2"><button type="button" class="btn-ghost" data-close>Tutup</button><button class="btn-primary">Tambah Preset</button></div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal konfirmasi draft (dipakai voice & scan struk) -->
+<div id="modal-draft" class="modal fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0 bg-obsidian/40 backdrop-blur-sm" data-close></div>
+  <form id="draftForm" class="relative mx-auto mt-16 w-[min(92vw,520px)] card p-7 shadow-lift space-y-4">
+    <div class="flex items-start justify-between gap-3">
+      <div><p class="label" id="draftSource">Konfirmasi</p><h3 class="font-serif text-2xl mt-1">Periksa &amp; simpan</h3></div>
+      <img id="draftImage" hidden class="w-16 h-16 object-cover rounded-xl hairline" alt="">
+    </div>
+    <p id="draftNotice" class="text-sm rounded-xl bg-alabaster hairline px-4 py-3 text-stone-600"></p>
+    <div class="grid grid-cols-2 gap-3">
+      <div class="col-span-2"><label class="label">Keterangan</label><input name="title" class="field mt-2" required maxlength="120"></div>
+      <div><label class="label">Nominal</label><input name="amount" class="field mt-2 num text-lg" inputmode="numeric" data-rupiah required></div>
+      <div><label class="label">Kategori</label><select name="category" class="field mt-2"></select></div>
+      <div><label class="label">Tanggal</label><input name="date" type="date" class="field mt-2"></div>
+      <div><label class="label">Jenis</label><select name="type" class="field mt-2"><option value="expense">Pengeluaran</option><option value="income">Pemasukan</option></select></div>
+      <div class="col-span-2"><label class="label">Pemicu / Mood</label><div class="mt-2 flex flex-wrap gap-2" data-moods></div></div>
+    </div>
+    <div class="flex justify-end gap-2 pt-1"><button type="button" class="btn-ghost" data-close>Batal</button><button class="btn-primary">✓ Simpan 1 Klik</button></div>
+  </form>
+</div>
 {% endblock %}
 
 {% block scripts %}
@@ -320,6 +448,7 @@ document.addEventListener('click', (e) => {
 
 function onTabShown(name) {
   if (name === 'transaksi') loadTransactions();
+  if (name === 'tagihan') loadBills();
 }
 
 /* ---------- Shortcut keyboard ---------- */
@@ -327,6 +456,10 @@ document.addEventListener('keydown', (e) => {
   if (e.altKey && (e.code === 'KeyP' || e.key === 'p' || e.key === 'P')) {
     e.preventDefault();
     setPrivacy(!CS.privacy);
+  }
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+    e.preventDefault();
+    openQuickbar();
   }
   if (e.key === 'Escape') $$('.modal').forEach((m) => { if (!m.classList.contains('hidden')) closeModal(m.id); });
 });
@@ -474,6 +607,7 @@ function renderMonthCard(m) {
   $('#heroScore').textContent = m.score.value;
   $('#heroScoreLabel').textContent = m.score.label;
   $('#heroOver').textContent = m.days_over_limit;
+  renderSafeToSpend();
 }
 function txRow(t, compact = true) {
   const sign = t.type === 'income' ? '+' : '-';
@@ -503,6 +637,7 @@ async function loadOverview(notify = false) {
 }
 async function refreshAll() {
   const jobs = [loadOverview()];
+  jobs.push(loadBills());
   if (CS.tab === 'transaksi') jobs.push(loadTransactions());
   try { await Promise.all(jobs); } catch (e) { toast(e.message, 'danger'); }
 }
@@ -694,6 +829,277 @@ let searchTimer = null;
 ['#txMonth', '#txCategory', '#txMood', '#txType'].forEach((s) => $(s).addEventListener('change', loadTransactions));
 $('#txSearch').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadTransactions, 300); });
 
+/* ---------- Tagihan ---------- */
+let BILLS = null;
+const URGENCY = {
+  overdue: 'bg-crimson/10 text-crimson border-crimson/30',
+  today: 'bg-amberwarm/10 text-amberwarm border-amberwarm/30',
+  soon: 'bg-amberwarm/10 text-amberwarm border-amberwarm/30',
+  week: 'bg-gold/10 text-[#8C6A2B] border-gold/40',
+  later: 'bg-stone-100 text-stone-600 border-hairline',
+  paid: 'bg-jade/10 text-jade border-jade/30',
+};
+function renderSafeToSpend() {
+  if (!CS.overview || !BILLS) return;
+  animateMoney($('#monthReserved'), BILLS.reserved_30d);
+  const safe = CS.overview.month.balance - BILLS.reserved_30d;
+  animateMoney($('#monthSafe'), safe);
+  $('#monthSafe').classList.toggle('text-crimson', safe < 0);
+  $('#monthSafe').classList.toggle('text-jade', safe >= 0);
+}
+function billItem(b) {
+  return `<li class="py-4 flex items-center gap-4">
+    <span class="w-10 h-10 shrink-0 rounded-xl bg-alabaster hairline grid place-items-center">${esc(b.emoji)}</span>
+    <div class="flex-1 min-w-0">
+      <p class="font-medium truncate">${esc(b.name)} ${b.is_recurring ? '<span class="text-[10px] uppercase tracking-wider text-stone-400 ml-1">bulanan</span>' : ''}</p>
+      <p class="text-xs text-stone-500">${esc(b.due_label)} · ${money(b.amount)}</p>
+    </div>
+    <span class="text-xs px-2.5 py-1 rounded-full border ${URGENCY[b.urgency] || URGENCY.later} whitespace-nowrap">${esc(b.countdown)}</span>
+    <button class="btn-primary text-xs !px-3 !py-1.5 whitespace-nowrap" data-pay="${b.id}">Tandai Lunas</button>
+    <button class="text-xs text-stone-400 hover:text-crimson" data-delbill="${b.id}">Hapus</button>
+  </li>`;
+}
+function renderBills(data) {
+  BILLS = data;
+  animateMoney($('#billsReservedMini'), data.reserved_30d);
+  animateMoney($('#billsReserved'), data.reserved_30d);
+  $('#billsWeek').textContent = data.due_this_week;
+  $('#billsOverdue').textContent = data.overdue_count;
+  $('#billsMini').innerHTML = data.upcoming.slice(0, 4).map((b) => `
+    <li class="flex items-center justify-between gap-3 text-sm">
+      <span class="truncate">${esc(b.emoji)} ${esc(b.name)}</span>
+      <span class="flex items-center gap-2 shrink-0"><span class="text-stone-500">${money(b.amount)}</span>
+      <span class="text-[11px] px-2 py-0.5 rounded-full border ${URGENCY[b.urgency] || URGENCY.later}">${esc(b.countdown)}</span></span>
+    </li>`).join('') || '<li class="text-sm text-stone-500">Tidak ada tagihan. Lega! 🌿</li>';
+  $('#billsList').innerHTML = data.upcoming.map(billItem).join('') ||
+    '<li class="py-8 text-center text-stone-500 text-sm">Semua tagihan sudah lunas ✨</li>';
+  $('#billsPaid').innerHTML = data.paid.map((b) => `<li class="flex justify-between text-stone-500"><span>✓ ${esc(b.name)} <span class="text-xs">(${esc(b.due_label)})</span></span>${money(b.amount)}</li>`).join('') ||
+    '<li class="text-stone-400">Belum ada.</li>';
+  renderSafeToSpend();
+}
+async function loadBills() {
+  try { renderBills(await api('/api/bills')); } catch (err) { toast(err.message, 'danger'); }
+}
+document.addEventListener('click', async (e) => {
+  const pay = e.target.closest('[data-pay]');
+  if (pay) {
+    pay.disabled = true;
+    try {
+      const res = await api(`/api/bills/${pay.dataset.pay}/pay`, { method: 'POST' });
+      toast(`Lunas: ${res.transaction.title} ${rp(res.transaction.amount)} — tercatat di pengeluaran.`, 'success');
+      renderBills(res.bills);
+      refreshAll();
+    } catch (err) { toast(err.message, 'danger'); pay.disabled = false; }
+    return;
+  }
+  const del = e.target.closest('[data-delbill]');
+  if (del) {
+    if (del.dataset.armed !== '1') {
+      del.dataset.armed = '1'; del.textContent = 'Yakin?'; del.classList.add('text-crimson');
+      setTimeout(() => { if (del.isConnected) { del.dataset.armed = ''; del.textContent = 'Hapus'; del.classList.remove('text-crimson'); } }, 3000);
+      return;
+    }
+    try { await api(`/api/bills/${del.dataset.delbill}`, { method: 'DELETE' }); toast('Tagihan dihapus.', 'info'); loadBills(); }
+    catch (err) { toast(err.message, 'danger'); }
+  }
+});
+$('#billForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const amount = parseRupiah(f.amount.value);
+  if (!amount) { toast('Nominal tagihan belum diisi.', 'warning'); return; }
+  try {
+    await api('/api/bills', { method: 'POST', json: { name: f.name.value.trim(), amount, due_date: f.due_date.value, category: f.category.value, is_recurring: f.is_recurring.checked } });
+    f.reset();
+    f.due_date.value = todayISO();
+    f.category.value = 'Langganan';
+    toast('Tagihan ditambahkan.', 'success');
+    loadBills();
+  } catch (err) { toast(err.message, 'danger'); }
+});
+
+/* ---------- Preset 1-Tap ---------- */
+let PRESETS = [];
+async function loadPresets() {
+  try {
+    PRESETS = await api('/api/presets');
+    $('#presetList').innerHTML = PRESETS.map((p) => `
+      <button class="pill px-4 py-2.5 text-sm flex items-center gap-2" data-preset="${p.id}">
+        <span>${esc(p.emoji)}</span><span class="font-medium">${esc(p.label)}</span><span class="text-stone-400">${money(p.amount)}</span>
+      </button>`).join('') || '<p class="text-sm text-stone-500">Belum ada preset. Klik “Atur preset”.</p>';
+    $('#presetManageList').innerHTML = PRESETS.map((p) => `
+      <li class="py-2.5 flex items-center justify-between text-sm">
+        <span>${esc(p.emoji)} ${esc(p.label)} <span class="text-stone-400">· ${esc(p.category)}</span></span>
+        <span class="flex items-center gap-3">${money(p.amount)}<button class="text-xs text-stone-400 hover:text-crimson" data-delpreset="${p.id}">Hapus</button></span>
+      </li>`).join('');
+  } catch (err) { toast(err.message, 'danger'); }
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-preset]');
+  if (b) {
+    b.disabled = true;
+    try {
+      const result = await api(`/api/presets/${b.dataset.preset}/use`, { method: 'POST' });
+      afterSaved(result, '1-Tap');
+    } catch (err) { toast(err.message, 'danger'); }
+    setTimeout(() => { b.disabled = false; }, 400);
+    return;
+  }
+  const d = e.target.closest('[data-delpreset]');
+  if (d) {
+    try { await api(`/api/presets/${d.dataset.delpreset}`, { method: 'DELETE' }); loadPresets(); }
+    catch (err) { toast(err.message, 'danger'); }
+  }
+});
+$('#managePresets').addEventListener('click', () => openModal('modal-presets'));
+$('#presetForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const amount = parseRupiah(f.amount.value);
+  if (!amount) { toast('Nominal preset belum diisi.', 'warning'); return; }
+  try {
+    await api('/api/presets', { method: 'POST', json: { label: f.label.value.trim(), emoji: f.emoji.value.trim() || '✨', amount, category: f.category.value, mood: f.mood.value || null } });
+    f.label.value = ''; f.amount.value = ''; f.emoji.value = '✨';
+    toast('Preset baru siap dipakai.', 'success');
+    loadPresets();
+  } catch (err) { toast(err.message, 'danger'); }
+});
+
+/* ---------- Quick-Bar (Ctrl+K) ---------- */
+let quickTimer = null;
+function openQuickbar() {
+  openModal('modal-quickbar');
+  const input = $('#quickInput');
+  input.value = '';
+  $('#quickPreview').innerHTML = 'Ketik transaksi, lalu tekan <kbd>Enter</kbd>.';
+  setTimeout(() => input.focus(), 30);
+}
+function chipHtml(label, value, strong) {
+  return `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full hairline bg-white text-xs"><span class="text-stone-400">${label}</span><span class="${strong ? 'font-semibold text-obsidian' : 'text-obsidian'}">${value}</span></span>`;
+}
+async function previewQuick() {
+  const text = $('#quickInput').value.trim();
+  if (!text) { $('#quickPreview').innerHTML = 'Ketik transaksi, lalu tekan <kbd>Enter</kbd>.'; return; }
+  try {
+    const p = await api('/api/parse/quick', { method: 'POST', json: { text } });
+    $('#quickPreview').innerHTML = p.valid
+      ? `<div class="flex flex-wrap gap-2">${chipHtml(p.type === 'income' ? 'Pemasukan' : 'Pengeluaran', money(p.amount), true)}${chipHtml('Ket.', esc(p.title))}${chipHtml('Kategori', esc((EMOJI[p.category] || '') + ' ' + p.category))}${p.mood ? chipHtml('Mood', esc(p.mood)) : ''}</div><p class="mt-2 text-xs">Tekan <kbd>Enter</kbd> untuk menyimpan.</p>`
+      : `<span class="text-amberwarm">${esc(p.message)}</span>`;
+  } catch (err) { $('#quickPreview').textContent = err.message; }
+}
+$('#quickInput').addEventListener('input', () => { clearTimeout(quickTimer); quickTimer = setTimeout(previewQuick, 180); });
+$('#quickInput').addEventListener('keydown', async (e) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const text = $('#quickInput').value.trim();
+  if (!text) return;
+  try {
+    const result = await api('/api/quick-add', { method: 'POST', json: { text } });
+    closeModal('modal-quickbar');
+    afterSaved(result, 'Quick-Bar');
+  } catch (err) { $('#quickPreview').innerHTML = `<span class="text-crimson">${esc(err.message)}</span>`; }
+});
+$('#openQuickbar').addEventListener('click', openQuickbar);
+$('#quickbarBtn2').addEventListener('click', openQuickbar);
+
+/* ---------- Draft konfirmasi (voice & scan) ---------- */
+let DRAFT_SOURCE = 'manual';
+function openDraft(draft, source, opts = {}) {
+  DRAFT_SOURCE = source;
+  const f = $('#draftForm');
+  const type = draft.type === 'income' ? 'income' : 'expense';
+  f.type.value = type;
+  fillSelect(f.category, type === 'income' ? INCOME_CATS : EXPENSE_CATS, draft.category);
+  f.title.value = draft.title || '';
+  setRupiahInput(f.amount, draft.amount || 0);
+  f.date.value = draft.date || todayISO();
+  renderMoodChips($('[data-moods]', f), draft.mood || '');
+  $('#draftSource').textContent = opts.label || 'Konfirmasi';
+  const notice = $('#draftNotice');
+  notice.hidden = !opts.notice;
+  notice.innerHTML = opts.notice || '';
+  const img = $('#draftImage');
+  img.hidden = !opts.image;
+  if (opts.image) img.src = opts.image;
+  openModal('modal-draft');
+  setTimeout(() => f.amount.focus(), 30);
+}
+$('#draftForm').type.addEventListener('change', (e) => {
+  const f = $('#draftForm');
+  fillSelect(f.category, e.target.value === 'income' ? INCOME_CATS : EXPENSE_CATS);
+});
+$('#draftForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const amount = parseRupiah(f.amount.value);
+  if (!amount) { toast('Nominal belum diisi.', 'warning'); return; }
+  try {
+    const result = await api('/api/transactions', {
+      method: 'POST',
+      json: { title: f.title.value.trim() || f.category.value, amount, type: f.type.value, category: f.category.value,
+              mood: $('[data-moods]', f).dataset.value || null, date: f.date.value || null, source: DRAFT_SOURCE },
+    });
+    closeModal('modal-draft');
+    afterSaved(result, DRAFT_SOURCE === 'scan' ? 'Struk tersimpan' : 'Suara tercatat');
+  } catch (err) { toast(err.message, 'danger'); }
+});
+
+/* ---------- Voice Input (Web Speech API) ---------- */
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognizer = null;
+async function processVoiceText(text) {
+  if (!text.trim()) return;
+  try {
+    const p = await api('/api/parse/voice', { method: 'POST', json: { text } });
+    closeModal('modal-voice');
+    const notice = `🎙️ “${esc(text)}”` + (p.valid ? '' : `<br><span class="text-amberwarm">${esc(p.message)}</span>`);
+    openDraft(p, 'voice', { label: 'Voice Input', notice });
+  } catch (err) { toast(err.message, 'danger'); }
+}
+function startListening() {
+  if (!SpeechRec) {
+    $('#voiceStatus').textContent = 'Browser ini belum mendukung pengenalan suara (coba Chrome/Edge). Ketik kalimatnya di bawah, hasilnya sama.';
+    $('#voiceText').focus();
+    return;
+  }
+  if (recognizer) { recognizer.stop(); return; }
+  recognizer = new SpeechRec();
+  recognizer.lang = 'id-ID';
+  recognizer.interimResults = true;
+  recognizer.maxAlternatives = 1;
+  const mic = $('#micBtn');
+  mic.classList.add('mic-live', 'bg-crimson');
+  $('#voiceStatus').textContent = 'Mendengarkan… ucapkan transaksimu.';
+  let finalText = '';
+  recognizer.onresult = (ev) => {
+    let interim = '';
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      if (ev.results[i].isFinal) finalText += ev.results[i][0].transcript;
+      else interim += ev.results[i][0].transcript;
+    }
+    $('#voiceText').value = (finalText || interim).trim();
+  };
+  recognizer.onerror = (ev) => {
+    const msg = ev.error === 'not-allowed' ? 'Izin mikrofon ditolak. Ketik kalimatnya di bawah saja.' : `Suara tidak tertangkap (${ev.error}). Coba lagi atau ketik.`;
+    $('#voiceStatus').textContent = msg;
+  };
+  recognizer.onend = () => {
+    mic.classList.remove('mic-live', 'bg-crimson');
+    recognizer = null;
+    if (finalText.trim()) { $('#voiceStatus').textContent = 'Memproses…'; processVoiceText(finalText); }
+  };
+  recognizer.start();
+}
+$('#voiceBtn').addEventListener('click', () => {
+  $('#voiceText').value = '';
+  $('#voiceStatus').textContent = SpeechRec ? 'Klik mikrofon lalu ucapkan, mis. “Beli ayam geprek dua puluh ribu”.'
+    : 'Browser ini belum mendukung suara. Ketik kalimat seperti saat bicara, mis. “beli ayam geprek dua puluh ribu”.';
+  openModal('modal-voice');
+});
+$('#micBtn').addEventListener('click', startListening);
+$('#voiceProcess').addEventListener('click', () => processVoiceText($('#voiceText').value));
+$('#voiceText').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); processVoiceText(e.target.value); } });
+
 /* ---------- Inisialisasi ---------- */
 (function init() {
   let saved = false;
@@ -707,6 +1113,12 @@ $('#txSearch').addEventListener('input', () => { clearTimeout(searchTimer); sear
   $('#txCategory').value = '';
   MOODS.forEach((m) => $('#txMood').insertAdjacentHTML('beforeend', `<option value="${esc(m)}">${esc(m)}</option>`));
   loadOverview(true).catch((err) => toast(err.message, 'danger'));
+  fillSelect($('#billForm').category, EXPENSE_CATS, 'Langganan');
+  fillSelect($('#presetForm').category, EXPENSE_CATS, 'Makan');
+  MOODS.forEach((m) => $('#presetForm').mood.insertAdjacentHTML('beforeend', `<option value="${esc(m)}">${esc(m)}</option>`));
+  $('#billForm').due_date.value = todayISO();
+  loadPresets();
+  loadBills();
   setTab((location.hash || '#ringkasan').slice(1));
 })();
 </script>
