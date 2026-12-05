@@ -21,6 +21,8 @@ from fastapi import HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from models import Bill, Preset
+from fastapi import File, UploadFile
+from fastapi.responses import JSONResponse
 
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -365,3 +367,37 @@ def delete_bill(bill_id: int, db: Session = Depends(get_db)):
     db.delete(bill)
     db.commit()
     return {"deleted": bill_id}
+
+
+# ---------------------------------------------------------------------------
+# API: scan struk/QRIS, cashflow (Sankey), insight, kalkulator checkout
+# ---------------------------------------------------------------------------
+class CheckoutIn(BaseModel):
+    price: int = Field(..., gt=0, le=1_000_000_000)
+    item_name: Optional[str] = Field("", max_length=80)
+
+
+@app.post("/api/scan-receipt")
+async def scan_receipt(file: UploadFile = File(...)):
+    data = await file.read()
+    try:
+        return utils.process_receipt(data, file.filename or "")
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
+@app.get("/api/cashflow")
+def cashflow(month: Optional[str] = None, db: Session = Depends(get_db)):
+    year, mon = utils.parse_month(month)
+    return utils.cashflow_data(db, year, mon)
+
+
+@app.get("/api/insights")
+def insights(month: Optional[str] = None, db: Session = Depends(get_db)):
+    year, mon = utils.parse_month(month)
+    return utils.generate_insights(db, year, mon)
+
+
+@app.post("/api/checkout-calc")
+def checkout_calc(payload: CheckoutIn, db: Session = Depends(get_db)):
+    return utils.checkout_calculator(db, payload.price, payload.item_name or "")
