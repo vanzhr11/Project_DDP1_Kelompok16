@@ -839,3 +839,500 @@ def pay_bill(db: Session, bill: Bill) -> Transaction:
 def preset_to_dict(p: Preset) -> dict:
     return {"id": p.id, "label": p.label, "emoji": p.emoji, "amount": p.amount,
             "category": p.category, "mood": p.mood, "sort_order": p.sort_order}
+
+
+# ---------------------------------------------------------------------------
+# Scan struk & screenshot QRIS (Pillow + Tesseract, fallback simulasi cerdas)
+# ---------------------------------------------------------------------------
+PROVIDERS = {
+    "GoPay": ["gopay", "gojek"],
+    "DANA": ["dana"],
+    "OVO": ["ovo"],
+    "ShopeePay": ["shopeepay", "shopee pay", "shopee"],
+    "LinkAja": ["linkaja"],
+    "BCA": ["bca", "mybca", "livin by bca"],
+    "Mandiri": ["livin", "mandiri"],
+    "BRI": ["brimo", "bri"],
+    "BNI": ["bni", "wondr"],
+    "Bank Jago": ["jago"],
+    "SeaBank": ["seabank"],
+}
+_MONEY_RE = re.compile(r"(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{3,9})(?:[.,]\d{2})?(?!\d)", re.I)
+_TOTAL_KEYS = [("total bayar", 10), ("total pembayaran", 10), ("grand total", 10), ("total tagihan", 9),
+               ("jumlah pembayaran", 9), ("nominal", 8), ("total", 7), ("jumlah", 6), ("amount", 6),
+               ("pembayaran berhasil", 5), ("bayar", 4), ("tagihan", 4)]
+_EXCLUDE_KEYS = ["kembali", "kembalian", "change", "tunai", "cash", "diskon", "hemat", "saldo", "subtotal",
+                 "sub total", "ppn", "pajak", "biaya admin", "no.", "ref", "id transaksi", "telp", "npwp"]
+_BULAN_PENDEK = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "mei": 5, "may": 5, "jun": 6, "jul": 7, "agu": 8,
+                 "agt": 8, "aug": 8, "sep": 9, "okt": 10, "oct": 10, "nov": 11, "des": 12, "dec": 12}
+SIM_MERCHANTS = {
+    "GoPay": ["Kopi Kenangan", "GoFood - Ayam Geprek Bensu", "GoRide"],
+    "DANA": ["Warmindo Barokah", "Fotocopy Berkah Jaya", "Indomaret"],
+    "OVO": ["Grab", "Janji Jiwa", "Alfamart"],
+    "ShopeePay": ["ShopeeFood - Seblak Jeletot", "Shopee", "Mie Gacoan"],
+    "Struk Belanja": ["Indomaret", "Alfamart", "Kantin Fakultas", "Fotocopy Berkah Jaya"],
+}
+
+
+def _tesseract():
+    """Kembalikan modul pytesseract jika program Tesseract terpasang, selain itu None."""
+    try:
+        import os
+        import pytesseract
+    except ImportError:
+        return None
+    if os.name == "nt":
+        for p in (r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+                  r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"):
+            if os.path.exists(p):
+                pytesseract.pytesseract.tesseract_cmd = p
+                break
+    try:
+        pytesseract.get_tesseract_version()
+        return pytesseract
+    except Exception:
+        return None
+
+
+def _money_values(line: str) -> list:
+    vals = []
+    for m in _MONEY_RE.finditer(line):
+        num = m.group(1)
+        if re.fullmatch(r"\d{3,9}", num) and not m.group(0).lower().startswith("rp") and len(num) < 4:
+            continue
+        v = int(re.sub(r"[.,]", "", num))
+        if 500 <= v <= 50_000_000:
+            vals.append(v)
+    return vals
+
+
+def detect_provider(text: str) -> str:
+    low = (text or "").lower()
+    for name, keys in PROVIDERS.items():
+        for k in keys:
+            if re.search(r"(?<![a-z])" + re.escape(k) + r"(?![a-z])", low):
+                return name
+    return "QRIS" if "qris" in low else "Struk Belanja"
+
+
+def _parse_date(text: str):
+    today = dt.date.today()
+    candidates = []
+    for d, m, y in re.findall(r"\b(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})\b", text):
+        candidates.append((int(d), int(m), int(y)))
+    for d, mon, y in re.findall(r"\b(\d{1,2})\s+([A-Za-z]{3})[a-z]*\.?\s+(\d{4})\b", text):
+        if mon.lower()[:3] in _BULAN_PENDEK:
+            candidates.append((int(d), _BULAN_PENDEK[mon.lower()[:3]], int(y)))
+    for d, m, y in candidates:
+        if y < 100:
+            y += 2000
+        try:
+            value = dt.date(y, m, d)
+        except ValueError:
+            continue
+        if today - dt.timedelta(days=90) <= value <= today:
+            return value
+    return None
+
+
+def parse_receipt_text(text: str) -> dict:
+    """Ekstrak nominal, merchant, provider, dan tanggal dari teks OCR."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    best_amount, best_score = None, -1
+    for i, line in enumerate(lines):
+        low = line.lower()
+        if any(k in low for k in _EXCLUDE_KEYS):
+            continue
+        for key, weight in _TOTAL_KEYS:
+            if key in low:
+                vals = _money_values(line)
+                if not vals and i + 1 < len(lines) and not any(k in lines[i + 1].lower() for k in _EXCLUDE_KEYS):
+                    vals = _money_values(lines[i + 1])
+                if vals and weight > best_score:
+                    best_amount, best_score = max(vals), weight
+                break
+    if best_amount is None:
+        rp_vals = []
+        all_vals = []
+        for line in lines:
+            low = line.lower()
+            if any(k in low for k in _EXCLUDE_KEYS):
+                continue
+            vals = _money_values(line)
+            all_vals += vals
+            if "rp" in low:
+                rp_vals += vals
+        pool = rp_vals or all_vals
+        best_amount = max(pool) if pool else None
+
+    provider = detect_provider(text)
+    merchant = None
+    for i, line in enumerate(lines):
+        m = re.search(r"(?:bayar ke|pembayaran ke|transfer ke|dibayar ke|merchant|penerima|nama toko|toko)"
+                      r"\s*[:\-]?\s*(.*)", line, re.I)
+        if m:
+            name = m.group(1).strip(" :-")
+            if not name and i + 1 < len(lines):
+                name = lines[i + 1]
+            if name and re.search(r"[A-Za-z]{3}", name):
+                merchant = name
+                break
+    if merchant is None:
+        provider_words = {k for keys in PROVIDERS.values() for k in keys} | {"qris", "struk", "receipt"}
+        for line in lines[:6]:
+            clean = re.sub(r"[^A-Za-z0-9 &'.-]", "", line).strip()
+            if (len(re.findall(r"[A-Za-z]", clean)) >= 3 and clean.lower() not in provider_words
+                    and not re.search(r"\d{2}[:/]\d{2}", clean)
+                    and not re.search(r"berhasil|sukses|transaksi|pembayaran|total", clean, re.I)):
+                merchant = clean
+                break
+    merchant = (merchant or "").strip()[:60]
+    return {
+        "amount": best_amount,
+        "merchant": merchant or None,
+        "provider": provider,
+        "date": _parse_date(text or ""),
+    }
+
+
+def _dominant_hue_provider(img) -> str:
+    """Tebak e-wallet dari warna dominan screenshot (dipakai saat OCR tidak tersedia)."""
+    import colorsys
+
+    small = img.convert("RGB").resize((48, 48))
+    buckets = {}
+    for r, g, b in small.getdata():
+        h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+        if s < 0.35 or v < 0.25:
+            continue
+        deg = int(h * 360)
+        if deg < 40 or deg >= 340:
+            name = "ShopeePay"
+        elif 80 <= deg < 160:
+            name = "GoPay"
+        elif 160 <= deg < 200:
+            name = "GoPay"
+        elif 200 <= deg < 240:
+            name = "DANA"
+        elif 240 <= deg < 300:
+            name = "OVO"
+        else:
+            continue
+        buckets[name] = buckets.get(name, 0) + 1
+    if not buckets or max(buckets.values()) < 40:
+        return "Struk Belanja"
+    return max(buckets, key=buckets.get)
+
+
+def process_receipt(data: bytes, filename: str = "") -> dict:
+    """Pipeline scan: validasi gambar -> OCR (jika ada) -> parser -> fallback simulasi."""
+    import hashlib
+
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    if not data:
+        raise ValueError("File kosong. Coba paste (Ctrl+V) atau unggah ulang gambarnya.")
+    if len(data) > 10 * 1024 * 1024:
+        raise ValueError("Ukuran gambar maksimal 10 MB.")
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except (UnidentifiedImageError, OSError):
+        raise ValueError("File bukan gambar yang valid (gunakan JPG/PNG/WebP).")
+    img = ImageOps.exif_transpose(img)
+
+    engine = "simulasi"
+    raw_text = ""
+    parsed = {"amount": None, "merchant": None, "provider": None, "date": None}
+
+    tess = _tesseract()
+    if tess is not None:
+        try:
+            gray = ImageOps.autocontrast(img.convert("L"))
+            if gray.width < 1000:
+                ratio = 1000 / gray.width
+                gray = gray.resize((1000, max(1, int(gray.height * ratio))))
+            langs = tess.get_languages(config="")
+            lang = "ind+eng" if "ind" in langs else "eng"
+            raw_text = tess.image_to_string(gray, lang=lang, timeout=25)
+            parsed = parse_receipt_text(raw_text)
+            engine = "tesseract"
+        except Exception:
+            engine = "simulasi"
+
+    # Petunjuk dari nama file, mis. 'qris_gopay_25000.png' atau 'struk-18rb.jpg'
+    stem = re.sub(r"\.[A-Za-z0-9]+$", "", filename or "").lower()
+    if not parsed["amount"] and stem:
+        hint = re.search(r"(\d[\d.,]*)\s*(rb|ribu|k|jt|juta)(?![a-z])", stem)
+        rp_hint = re.search(r"rp[\s_-]*(\d[\d.,]*)", stem)
+        if hint:
+            parsed["amount"] = int(_to_number(hint.group(1), hint.group(2))) or None
+        elif rp_hint:
+            parsed["amount"] = int(_to_number(rp_hint.group(1))) or None
+    if not parsed["provider"] or parsed["provider"] == "Struk Belanja":
+        hinted = detect_provider(stem.replace("_", " "))
+        parsed["provider"] = hinted if hinted != "Struk Belanja" else _dominant_hue_provider(img)
+
+    simulated_fields = []
+    digest = int(hashlib.md5(data).hexdigest(), 16)
+    if not parsed["amount"]:
+        parsed["amount"] = [12000, 15000, 18000, 20000, 22000, 25000, 27500, 32000, 45000][digest % 9]
+        simulated_fields.append("nominal")
+    if not parsed["merchant"]:
+        pool = SIM_MERCHANTS.get(parsed["provider"], SIM_MERCHANTS["Struk Belanja"])
+        parsed["merchant"] = pool[(digest // 7) % len(pool)]
+        simulated_fields.append("merchant")
+
+    category = guess_category(f"{parsed['merchant']} {raw_text}", default="Lainnya")
+    if category == "Lainnya":
+        category = guess_category(parsed["merchant"], default="Makan")
+    tx_date = parsed["date"] or dt.date.today()
+
+    if engine == "tesseract" and not simulated_fields:
+        confidence, notice = 0.9, "Terbaca otomatis oleh OCR. Cek sekilas lalu simpan."
+    elif engine == "tesseract":
+        confidence = 0.6
+        notice = f"OCR kurang yakin pada: {', '.join(simulated_fields)}. Silakan koreksi sebelum simpan."
+    else:
+        confidence = 0.35
+        notice = ("Mode simulasi cerdas (Tesseract OCR belum terpasang). Nominal & merchant ditebak — "
+                  "periksa lalu koreksi sebelum menyimpan.")
+
+    return {
+        "title": parsed["merchant"],
+        "merchant": parsed["merchant"],
+        "amount": int(parsed["amount"]),
+        "category": category,
+        "provider": parsed["provider"],
+        "date": tx_date.isoformat(),
+        "engine": engine,
+        "confidence": confidence,
+        "simulated_fields": simulated_fields,
+        "notice": notice,
+        "raw_text": raw_text[:1500],
+        "image": {"width": img.width, "height": img.height},
+    }
+
+
+# ---------------------------------------------------------------------------
+# Peta aliran uang (Sankey), Insight, dan Kalkulator "Sebelum Checkout"
+# ---------------------------------------------------------------------------
+def cashflow_data(db: Session, year: int, month: int) -> dict:
+    s = monthly_summary(db, year, month)
+    rows = get_month_transactions(db, year, month)
+    incomes = {}
+    for t in rows:
+        if t.type == "income":
+            incomes[t.category] = incomes.get(t.category, 0) + t.amount
+
+    labels, colors = [], []
+    links = {"source": [], "target": [], "value": [], "color": []}
+
+    def node(label, color):
+        labels.append(label)
+        colors.append(color)
+        return len(labels) - 1
+
+    hub = None
+    income_nodes = []
+    for cat, amount in sorted(incomes.items(), key=lambda x: -x[1]):
+        income_nodes.append((node(f"{CATEGORY_EMOJI.get(cat, '')} {cat}", "#C5A059"), amount))
+    deficit = s["expense"] - s["income"]
+    if deficit > 0:
+        income_nodes.append((node("⚠️ Tekor / Saldo Lama", "#DC2626"), deficit))
+    hub = node("💳 Dompet Bulan Ini", "#121316")
+    for idx, amount in income_nodes:
+        links["source"].append(idx)
+        links["target"].append(hub)
+        links["value"].append(amount)
+        links["color"].append("rgba(197,160,89,0.35)" if labels[idx].find("Tekor") < 0 else "rgba(220,38,38,0.30)")
+
+    top_name = s["top_category"]["category"] if s["top_category"] else None
+    for c in s["categories"]:
+        is_top = c["category"] == top_name
+        color = "#DC2626" if is_top else ("#059669" if c["category"] == "Tabungan" else "#78716C")
+        idx = node(f"{c['emoji']} {c['category']}", color)
+        links["source"].append(hub)
+        links["target"].append(idx)
+        links["value"].append(c["amount"])
+        links["color"].append("rgba(220,38,38,0.35)" if is_top else
+                              ("rgba(5,150,105,0.30)" if c["category"] == "Tabungan" else "rgba(120,113,108,0.22)"))
+    if s["balance"] > 0:
+        idx = node("✨ Sisa Saldo", "#059669")
+        links["source"].append(hub)
+        links["target"].append(idx)
+        links["value"].append(s["balance"])
+        links["color"].append("rgba(5,150,105,0.30)")
+
+    return {
+        "month": s["month"],
+        "label": s["label"],
+        "nodes": {"label": labels, "color": colors},
+        "links": links,
+        "top_category": s["top_category"],
+        "income": s["income"],
+        "expense": s["expense"],
+        "balance": s["balance"],
+        "empty": s["income"] == 0 and s["expense"] == 0,
+    }
+
+
+def generate_insights(db: Session, year: int, month: int) -> list:
+    s = monthly_summary(db, year, month)
+    rows = get_month_transactions(db, year, month)
+    insights = []
+    flexible_expense = sum(c["amount"] for c in s["categories"] if c["category"] not in ("Kos", "Tabungan"))
+
+    if s["transaction_count"] == 0:
+        return [{"tone": "info", "icon": "🌱", "title": "Belum ada data bulan ini",
+                 "body": "Catat beberapa transaksi dulu, insight akan muncul otomatis."}]
+
+    leaks = [m for m in s["moods"] if m["mood"] != "Butuh"]
+    if leaks and flexible_expense:
+        m = leaks[0]
+        pct = round(m["amount"] / flexible_expense * 100)
+        insights.append({
+            "tone": "danger" if pct >= 25 else "warning", "icon": "🕳️",
+            "title": f"Kebocoran terbesar: {m['mood']}",
+            "body": (f"Pemicu '{m['mood']}' menyedot {format_rupiah(m['amount'])} ({pct}% dari pengeluaran "
+                     f"fleksibel) lewat {m['count']} transaksi. Pangkas separuhnya = hemat "
+                     f"{format_rupiah(m['amount'] // 2)}."),
+        })
+
+    top = s["top_category"]
+    if top and flexible_expense:
+        pct = round(top["amount"] / flexible_expense * 100)
+        insights.append({
+            "tone": "warning" if pct >= 35 else "info", "icon": top["emoji"],
+            "title": f"Pos paling boros: {top['category']}",
+            "body": f"{format_rupiah(top['amount'])} habis di {top['category']} ({pct}% di luar kos & tabungan), "
+                    f"total {top['count']} kali transaksi.",
+        })
+
+    kopi = [t for t in rows if t.type == "expense" and t.category == "Kopi & Nongkrong"]
+    if len(kopi) >= 5:
+        total = sum(t.amount for t in kopi)
+        insights.append({
+            "tone": "info", "icon": "☕", "title": f"{len(kopi)}x ngopi & nongkrong bulan ini",
+            "body": f"Totalnya {format_rupiah(total)}. Bawa tumbler & seduh sendiri 2x seminggu bisa "
+                    f"menghemat sekitar {format_rupiah(int(total * 0.3))}.",
+        })
+
+    weekend, weekday = {}, {}
+    for t in rows:
+        if is_daily_spend(t):
+            bucket = weekend if t.date.weekday() >= 5 else weekday
+            bucket[t.date] = bucket.get(t.date, 0) + t.amount
+    if weekend and weekday:
+        avg_we = sum(weekend.values()) / len(weekend)
+        avg_wd = sum(weekday.values()) / len(weekday)
+        if avg_we > avg_wd * 1.3:
+            insights.append({
+                "tone": "warning", "icon": "📅", "title": "Efek akhir pekan",
+                "body": f"Rata-rata jajan Sabtu–Minggu {format_rupiah(avg_we)}/hari, "
+                        f"{round(avg_we / avg_wd, 1)}x lipat hari kuliah ({format_rupiah(avg_wd)}).",
+            })
+
+    if s["days_over_limit"]:
+        insights.append({
+            "tone": "danger" if s["days_over_limit"] >= 5 else "warning", "icon": "🚨",
+            "title": f"{s['days_over_limit']} hari melewati limit",
+            "body": f"Dari {s['days_elapsed']} hari berjalan, {s['days_over_limit']} hari jajanmu melewati "
+                    f"{format_rupiah(s['daily_limit'])}.",
+        })
+
+    today = dt.date.today()
+    if (year, month) == (today.year, today.month) and s["days_elapsed"] >= 3:
+        daily_total = sum(d["amount"] for d in s["daily"][: s["days_elapsed"]])
+        avg = daily_total / s["days_elapsed"]
+        remaining_days = s["days_in_month"] - s["days_elapsed"]
+        _, end = month_bounds(year, month)
+        unpaid = db.query(Bill).filter(Bill.is_paid.is_(False), Bill.due_date < end).all()
+        projected_left = s["balance"] - avg * remaining_days - sum(b.amount for b in unpaid)
+        if projected_left < 0:
+            insights.append({
+                "tone": "danger", "icon": "📉", "title": "Prediksi boncos akhir bulan",
+                "body": f"Dengan ritme {format_rupiah(avg)}/hari + tagihan tersisa, kamu diprediksi kurang "
+                        f"{format_rupiah(-projected_left)} sebelum kiriman berikutnya.",
+            })
+        else:
+            insights.append({
+                "tone": "good", "icon": "🌿", "title": "Proyeksi akhir bulan aman",
+                "body": f"Dengan ritme {format_rupiah(avg)}/hari, diperkirakan masih tersisa "
+                        f"{format_rupiah(projected_left)} di akhir bulan.",
+            })
+
+    if not insights:
+        insights.append({"tone": "good", "icon": "🌿", "title": "Pola belanjamu sehat",
+                         "body": "Belum terlihat kebocoran berarti. Pertahankan!"})
+    order = {"danger": 0, "warning": 1, "info": 2, "good": 3}
+    insights.sort(key=lambda x: order.get(x["tone"], 9))
+    return insights[:6]
+
+
+def checkout_calculator(db: Session, price: int, item_name: str = "") -> dict:
+    settings = get_settings(db)
+    today = dt.date.today()
+    s = monthly_summary(db, today.year, today.month)
+    daily_limit = max(settings.daily_limit, 1)
+    allowance = max(settings.monthly_allowance or 0, s["income"], 1)
+
+    since = today - dt.timedelta(days=30)
+    makan = db.query(Transaction).filter(Transaction.date >= since, Transaction.type == "expense",
+                                         Transaction.category == "Makan").all()
+    avg_food = round(sum(t.amount for t in makan) / 30) if makan else int(daily_limit * 0.6)
+    avg_food = max(avg_food, 1)
+
+    unpaid = db.query(Bill).filter(Bill.is_paid.is_(False),
+                                   Bill.due_date <= today + dt.timedelta(days=30)).all()
+    reserved = sum(b.amount for b in unpaid)
+    safe_to_spend = s["balance"] - reserved
+
+    days_budget = price / daily_limit
+    days_food = price / avg_food
+    pct_allowance = price / allowance * 100
+
+    def fmt_days(x):
+        return f"{x:.1f}".replace(".", ",").replace(",0", "") if x < 10 else str(int(round(x)))
+
+    if price > safe_to_spend:
+        level, verdict = "danger", "Tunda dulu"
+        advice = ("Harga ini melebihi saldo aman setelah dikurangi tagihan. Membeli sekarang berarti memakai "
+                  "uang kos/tagihan.")
+    elif pct_allowance >= 30:
+        level, verdict = "danger", "Sangat berat"
+        advice = "Pakai aturan 7 hari: masukkan ke wishlist, kalau minggu depan masih ingin, baru pertimbangkan."
+    elif pct_allowance >= 15:
+        level, verdict = "warning", "Pikirkan lagi"
+        advice = "Terapkan aturan 72 jam dan cek apakah ada alternatif lebih murah / bekas."
+    elif pct_allowance >= 5:
+        level, verdict = "info", "Masih wajar"
+        advice = "Boleh, asal sudah masuk rencana dan bukan karena lapar mata."
+    else:
+        level, verdict = "good", "Ringan"
+        advice = "Aman untuk dompet. Tetap catat ya!"
+
+    name = item_name.strip() or "barang"
+    return {
+        "price": price,
+        "item_name": name,
+        "headline": f"Harga {name} {format_rupiah(price)} ini setara dengan {fmt_days(days_budget)} hari "
+                    f"jatah jajanmu!",
+        "days_of_daily_budget": round(days_budget, 1),
+        "days_of_food": round(days_food, 1),
+        "avg_food_per_day": avg_food,
+        "percent_of_allowance": round(pct_allowance, 1),
+        "allowance": allowance,
+        "daily_limit": daily_limit,
+        "equivalents": [
+            {"emoji": "🍛", "label": "porsi makan kantin", "count": round(price / 15000, 1)},
+            {"emoji": "☕", "label": "gelas kopi susu", "count": round(price / 18000, 1)},
+            {"emoji": "🛵", "label": "kali naik ojol", "count": round(price / 12000, 1)},
+        ],
+        "safe_to_spend": safe_to_spend,
+        "after_purchase": safe_to_spend - price,
+        "reserved_bills": reserved,
+        "level": level,
+        "verdict": verdict,
+        "advice": advice,
+    }
