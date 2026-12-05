@@ -40,6 +40,8 @@
         <button class="tab-btn active px-3.5 py-1.5 rounded-full border border-transparent" data-tab="ringkasan">Ringkasan</button>
         <button class="tab-btn px-3.5 py-1.5 rounded-full border border-transparent" data-tab="transaksi">Transaksi</button>
         <button class="tab-btn px-3.5 py-1.5 rounded-full border border-transparent" data-tab="tagihan">Tagihan</button>
+        <button class="tab-btn px-3.5 py-1.5 rounded-full border border-transparent" data-tab="analitik">Analitik</button>
+        <button class="tab-btn px-3.5 py-1.5 rounded-full border border-transparent" data-tab="checkout">Sebelum Checkout</button>
       </div>
     </nav>
     <div class="flex items-center gap-2 shrink-0">
@@ -140,6 +142,16 @@
         <div id="presetList" class="mt-3 flex flex-wrap gap-2.5"></div>
       </div>
 
+      <!-- Dropzone scan struk / QRIS -->
+      <div id="dropzone" class="dropzone mt-6 rounded-2xl border border-dashed border-stone-300 p-5 flex flex-col sm:flex-row items-center gap-4 transition cursor-pointer" tabindex="0">
+        <div class="w-12 h-12 rounded-xl bg-alabaster hairline grid place-items-center text-2xl shrink-0">🧾</div>
+        <div class="flex-1 text-center sm:text-left">
+          <p class="font-medium">Scan struk &amp; screenshot QRIS</p>
+          <p class="text-sm text-stone-500">Tekan <kbd>Ctrl</kbd>+<kbd>V</kbd> untuk paste gambar, seret file ke sini, atau klik untuk unggah. GoPay · DANA · OVO · ShopeePay · M-Banking.</p>
+        </div>
+        <div id="scanStatus" class="text-sm text-stone-500 shrink-0">Siap membaca</div>
+        <input id="scanInput" type="file" accept="image/*" class="hidden">
+      </div>
 
       <!-- Form manual -->
       <form id="manualForm" hidden class="mt-6 pt-6 border-t border-hairline grid md:grid-cols-12 gap-4">
@@ -194,9 +206,11 @@
           <p id="billsReservedMini" class="font-serif text-3xl num" data-money="0">Rp 0</p>
           <ul id="billsMini" class="mt-4 space-y-3"></ul>
         </div>
-        <div class="card p-6 shadow-soft">
-          <p class="label">Segera Hadir</p>
-          <p class="text-sm text-stone-500 mt-3 leading-relaxed">Scan struk QRIS, peta aliran uang, insight kebocoran, dan kalkulator “Sebelum Checkout” sedang disiapkan tim.</p>
+        <!-- Insight card -->
+        <div id="insightMini" class="rounded-2xl bg-obsidian text-white p-6 shadow-lift grain">
+          <p class="text-[11px] uppercase tracking-[0.22em] text-gold">Insight Bulan Ini</p>
+          <div id="insightMiniBody" class="mt-3 text-sm text-stone-300">Menganalisis pola belanjamu…</div>
+          <button class="mt-4 text-xs text-gold hover:text-goldbright" data-goto="analitik">Lihat analitik lengkap →</button>
         </div>
       </div>
     </div>
@@ -291,6 +305,72 @@
     </div>
   </section>
 
+  <!-- ======================= TAB: ANALITIK ======================= -->
+  <section data-panel="analitik" hidden class="space-y-6">
+    <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+      <div>
+        <p class="label">Peta Aliran Uang</p>
+        <h2 class="font-serif text-3xl mt-1">Ke mana uang sakumu mengalir?</h2>
+      </div>
+      <select id="anMonth" class="field !w-auto !py-2 text-sm"></select>
+    </div>
+    <div class="card p-6 shadow-soft">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <p id="sankeyCaption" class="text-sm text-stone-600"></p>
+        <div class="flex items-center gap-4 text-xs text-stone-500">
+          <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-full bg-gold inline-block"></i>Pemasukan</span>
+          <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-full bg-crimson inline-block"></i>Paling boros</span>
+          <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-full bg-jade inline-block"></i>Sisa / Tabungan</span>
+        </div>
+      </div>
+      <div id="sankey" class="chart-sensitive mt-4 h-[420px]"></div>
+    </div>
+    <div class="grid lg:grid-cols-5 gap-6">
+      <div class="lg:col-span-2 card p-6 shadow-soft">
+        <p class="label">Komposisi Pengeluaran</p>
+        <div id="donutWrap" class="chart-sensitive mt-4 h-[280px] relative"><canvas id="donutChart"></canvas></div>
+      </div>
+      <div class="lg:col-span-3 card p-6 shadow-soft">
+        <p class="label">Jajan Harian vs Limit</p>
+        <div id="dailyWrap" class="chart-sensitive mt-4 h-[280px] relative"><canvas id="dailyChart"></canvas></div>
+      </div>
+    </div>
+    <div class="grid lg:grid-cols-3 gap-6">
+      <div class="lg:col-span-2">
+        <p class="label mb-3">Insight Otomatis</p>
+        <div id="insightList" class="grid sm:grid-cols-2 gap-4"></div>
+      </div>
+      <div class="card p-6 shadow-soft h-fit">
+        <p class="label">Pemicu Belanja (Mood)</p>
+        <ul id="moodBars" class="mt-5 space-y-4"></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= TAB: SEBELUM CHECKOUT ======================= -->
+  <section data-panel="checkout" hidden class="space-y-6">
+    <div class="max-w-3xl">
+      <p class="label">Kalkulator Sadar Diri</p>
+      <h2 class="font-serif text-3xl md:text-4xl mt-1">Sebelum menekan “Checkout”…</h2>
+      <p class="text-stone-500 mt-2">Masukkan harga barang incaranmu. Kami terjemahkan jadi bahasa yang lebih terasa: hari jatah jajan.</p>
+    </div>
+    <div class="grid lg:grid-cols-5 gap-6">
+      <form id="checkoutForm" class="lg:col-span-2 card p-6 shadow-soft space-y-4 h-fit">
+        <div><label class="label">Nama barang</label><input name="item_name" class="field mt-2" placeholder="mis. Sepatu lari" maxlength="80"></div>
+        <div><label class="label">Harga</label><input name="price" class="field mt-2 num text-lg" placeholder="Rp 0" inputmode="numeric" data-rupiah required></div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="chip" data-price="150000">Rp 150rb</button>
+          <button type="button" class="chip" data-price="350000">Rp 350rb</button>
+          <button type="button" class="chip" data-price="1200000">Rp 1,2jt</button>
+        </div>
+        <button class="btn-primary w-full">Hitung Dampaknya</button>
+      </form>
+      <div id="checkoutResult" class="lg:col-span-3 rounded-[1.75rem] bg-obsidian text-white p-7 md:p-9 shadow-lift grain min-h-[320px]">
+        <p class="text-[11px] uppercase tracking-[0.22em] text-stone-400">Hasil</p>
+        <p class="font-serif text-3xl mt-4 text-stone-300">Isi harga barang untuk melihat dampaknya.</p>
+      </div>
+    </div>
+  </section>
 </main>
 
 <!-- ======================= TOAST & MODAL ======================= -->
@@ -386,6 +466,8 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
 <script>
 /* ============================================================
    ClearSpend Dashboard — Vanilla JS
@@ -449,6 +531,7 @@ document.addEventListener('click', (e) => {
 function onTabShown(name) {
   if (name === 'transaksi') loadTransactions();
   if (name === 'tagihan') loadBills();
+  if (name === 'analitik') loadAnalytics();
 }
 
 /* ---------- Shortcut keyboard ---------- */
@@ -638,6 +721,8 @@ async function loadOverview(notify = false) {
 async function refreshAll() {
   const jobs = [loadOverview()];
   jobs.push(loadBills());
+  jobs.push(loadInsightMini());
+  if (CS.tab === 'analitik') jobs.push(loadAnalytics());
   if (CS.tab === 'transaksi') jobs.push(loadTransactions());
   try { await Promise.all(jobs); } catch (e) { toast(e.message, 'danger'); }
 }
@@ -758,6 +843,7 @@ async function loadMonths() {
   const months = await api('/api/months');
   const opts = months.map((m) => `<option value="${m.value}">${esc(m.label)}</option>`).join('');
   $('#txMonth').innerHTML = opts;
+  $('#anMonth').innerHTML = opts;
 }
 function txFilters() {
   return {
@@ -1100,6 +1186,175 @@ $('#micBtn').addEventListener('click', startListening);
 $('#voiceProcess').addEventListener('click', () => processVoiceText($('#voiceText').value));
 $('#voiceText').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); processVoiceText(e.target.value); } });
 
+/* ---------- Scan Struk & QRIS (paste / drag / upload) ---------- */
+const dropzone = $('#dropzone');
+async function scanFile(file) {
+  if (!file || !file.type.startsWith('image/')) { toast('Yang ditempel bukan gambar. Coba screenshot struk/QRIS.', 'warning'); return; }
+  const status = $('#scanStatus');
+  status.innerHTML = '<span class="inline-block w-3 h-3 rounded-full border-2 border-gold border-t-transparent animate-spin align-middle mr-2"></span>Membaca struk…';
+  const fd = new FormData();
+  fd.append('file', file, file.name || 'paste.png');
+  const preview = URL.createObjectURL(file);
+  try {
+    const r = await api('/api/scan-receipt', { method: 'POST', body: fd });
+    status.textContent = `Terbaca: ${r.provider}`;
+    const badge = r.engine === 'tesseract' ? '<span class="text-jade font-semibold">OCR Tesseract</span>' : '<span class="text-amberwarm font-semibold">Simulasi cerdas</span>';
+    openDraft({ title: r.title, amount: r.amount, category: r.category, date: r.date, type: 'expense' }, 'scan', {
+      label: `Scan ${r.provider}`, image: preview,
+      notice: `${badge} · keyakinan ${Math.round(r.confidence * 100)}%<br>${esc(r.notice)}`,
+    });
+  } catch (err) {
+    status.textContent = 'Gagal membaca';
+    toast(err.message, 'danger');
+  }
+}
+dropzone.addEventListener('click', () => $('#scanInput').click());
+dropzone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#scanInput').click(); } });
+$('#scanInput').addEventListener('change', (e) => { if (e.target.files[0]) scanFile(e.target.files[0]); e.target.value = ''; });
+['dragenter', 'dragover'].forEach((ev) => dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add('drag'); }));
+['dragleave', 'drop'].forEach((ev) => dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove('drag'); }));
+dropzone.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) scanFile(f); });
+document.addEventListener('paste', (e) => {
+  const items = Array.from((e.clipboardData && e.clipboardData.items) || []);
+  const img = items.find((i) => i.kind === 'file' && i.type.startsWith('image/'));
+  if (!img) return;
+  e.preventDefault();
+  if (CS.tab !== 'ringkasan') setTab('ringkasan');
+  scanFile(img.getAsFile());
+});
+
+/* ---------- Analitik: Sankey, Chart.js, Insight ---------- */
+const charts = {};
+function chartFallback(el, msg) { el.innerHTML = `<div class="h-full grid place-items-center text-sm text-stone-500 text-center px-6">${msg}</div>`; }
+function renderSankey(data) {
+  const el = $('#sankey');
+  const top = data.top_category;
+  $('#sankeyCaption').innerHTML = data.empty ? 'Belum ada aliran uang di bulan ini.'
+    : `Masuk ${money(data.income)} · keluar ${money(data.expense)}${top ? ` · pos paling boros: <b class="text-crimson">${esc(top.emoji)} ${esc(top.category)}</b> (${money(top.amount)})` : ''}`;
+  if (data.empty) { chartFallback(el, 'Belum ada data untuk divisualisasikan.'); return; }
+  if (!window.Plotly) {
+    // Fallback tanpa internet: daftar aliran sederhana
+    const L = data.links; const N = data.nodes.label;
+    el.style.height = 'auto';
+    el.innerHTML = '<ul class="space-y-2 text-sm p-2">' + L.value.map((v, i) => `<li class="flex justify-between gap-3"><span>${esc(N[L.source[i]])} → ${esc(N[L.target[i]])}</span>${money(v)}</li>`).join('') + '</ul>';
+    return;
+  }
+  el.style.height = '';
+  el.innerHTML = '';
+  Plotly.react(el, [{
+    type: 'sankey', orientation: 'h', arrangement: 'snap', valueformat: ',.0f', valueprefix: 'Rp ',
+    node: { label: data.nodes.label, color: data.nodes.color, pad: 18, thickness: 14, line: { width: 0 } },
+    link: { source: data.links.source, target: data.links.target, value: data.links.value, color: data.links.color },
+  }], {
+    margin: { l: 6, r: 6, t: 6, b: 6 }, separators: ',.',
+    font: { family: 'Plus Jakarta Sans, sans-serif', size: 12, color: '#121316' },
+    paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
+  }, { displayModeBar: false, responsive: true });
+}
+function renderCharts(sum) {
+  const palette = ['#121316', '#C5A059', '#059669', '#D97706', '#78716C', '#A8A29E', '#8C6A2B', '#DC2626', '#57534E', '#D6D3D1'];
+  if (!window.Chart) {
+    chartFallback($('#donutWrap'), 'Grafik membutuhkan koneksi internet (Chart.js CDN).');
+    chartFallback($('#dailyWrap'), 'Grafik membutuhkan koneksi internet (Chart.js CDN).');
+    return;
+  }
+  Chart.defaults.font.family = 'Plus Jakarta Sans, sans-serif';
+  Chart.defaults.color = '#78716C';
+  const idr = (v) => rp(v);
+  if (charts.donut) charts.donut.destroy();
+  charts.donut = new Chart($('#donutChart'), {
+    type: 'doughnut',
+    data: { labels: sum.categories.map((c) => c.category), datasets: [{ data: sum.categories.map((c) => c.amount), backgroundColor: palette, borderColor: '#fff', borderWidth: 2 }] },
+    options: { maintainAspectRatio: false, cutout: '68%', plugins: { legend: { position: 'right', labels: { boxWidth: 10, usePointStyle: true } }, tooltip: { callbacks: { label: (c) => `${c.label}: ${idr(c.raw)}` } } } },
+  });
+  if (charts.daily) charts.daily.destroy();
+  const days = sum.daily.slice(0, Math.max(sum.days_elapsed, 1));
+  charts.daily = new Chart($('#dailyChart'), {
+    data: {
+      labels: days.map((d) => d.day),
+      datasets: [
+        { type: 'bar', label: 'Jajan', data: days.map((d) => d.amount), backgroundColor: days.map((d) => d.amount > sum.daily_limit ? '#DC2626' : d.amount >= sum.daily_limit * 0.8 ? '#D97706' : '#C5A059'), borderRadius: 6, maxBarThickness: 18 },
+        { type: 'line', label: 'Limit', data: days.map(() => sum.daily_limit), borderColor: '#121316', borderDash: [5, 5], borderWidth: 1.5, pointRadius: 0 },
+      ],
+    },
+    options: {
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${idr(c.raw)}` } } },
+      scales: { x: { grid: { display: false } }, y: { grid: { color: '#F5F5F4' }, ticks: { callback: (v) => (CS.privacy ? '•••' : (v / 1000) + 'rb') } } },
+    },
+  });
+}
+const TONE_CARD = {
+  danger: 'border-crimson/30 bg-crimson/[0.04]', warning: 'border-amberwarm/30 bg-amberwarm/[0.05]',
+  info: 'border-hairline bg-white', good: 'border-jade/30 bg-jade/[0.04]',
+};
+function insightCard(i) {
+  return `<div class="rounded-2xl border p-5 ${TONE_CARD[i.tone] || TONE_CARD.info}">
+    <p class="text-2xl">${esc(i.icon)}</p>
+    <p class="font-semibold mt-2">${esc(i.title)}</p>
+    <p class="text-sm text-stone-600 mt-1.5 leading-relaxed chart-sensitive">${esc(i.body)}</p>
+  </div>`;
+}
+async function loadAnalytics() {
+  try {
+    if (!$('#anMonth').options.length) await loadMonths();
+    const month = $('#anMonth').value;
+    const [flow, sum, ins] = await Promise.all([
+      api('/api/cashflow?' + qs({ month })),
+      api('/api/monthly-summary?' + qs({ month })),
+      api('/api/insights?' + qs({ month })),
+    ]);
+    renderSankey(flow);
+    renderCharts(sum);
+    $('#insightList').innerHTML = ins.map(insightCard).join('');
+    const totalMood = sum.moods.reduce((a, m) => a + m.amount, 0);
+    renderBars($('#moodBars'), sum.moods, 'mood', totalMood, null);
+  } catch (err) { toast(err.message, 'danger'); }
+}
+$('#anMonth').addEventListener('change', loadAnalytics);
+async function loadInsightMini() {
+  try {
+    const ins = await api('/api/insights');
+    const first = ins[0];
+    $('#insightMiniBody').innerHTML = first
+      ? `<p class="text-white font-medium">${esc(first.icon)} ${esc(first.title)}</p><p class="mt-1.5 leading-relaxed chart-sensitive">${esc(first.body)}</p>`
+      : 'Belum ada insight.';
+  } catch (err) { $('#insightMiniBody').textContent = 'Insight belum tersedia.'; }
+}
+
+/* ---------- Kalkulator "Sebelum Checkout" ---------- */
+const checkoutForm = $('#checkoutForm');
+$$('[data-price]', checkoutForm).forEach((b) => b.addEventListener('click', () => setRupiahInput(checkoutForm.price, b.dataset.price)));
+const VERDICT = { danger: '#DC2626', warning: '#D97706', info: '#C5A059', good: '#059669' };
+checkoutForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const price = parseRupiah(checkoutForm.price.value);
+  if (!price) { toast('Isi harga barangnya dulu.', 'warning'); return; }
+  try {
+    const r = await api('/api/checkout-calc', { method: 'POST', json: { price, item_name: checkoutForm.item_name.value.trim() } });
+    const fmtNum = (x) => Number(x).toLocaleString('id-ID', { maximumFractionDigits: 1 });
+    $('#checkoutResult').innerHTML = `
+      <div class="flex items-center justify-between">
+        <p class="text-[11px] uppercase tracking-[0.22em] text-stone-400">Hasil Kalkulator</p>
+        <span class="text-xs px-3 py-1 rounded-full font-semibold" style="background:${VERDICT[r.level]}22;color:${VERDICT[r.level]};border:1px solid ${VERDICT[r.level]}55">${esc(r.verdict)}</span>
+      </div>
+      <p class="font-serif text-3xl md:text-[2.1rem] leading-tight mt-5 chart-sensitive">${esc(r.headline)}</p>
+      <div class="mt-7 grid grid-cols-3 gap-3 text-center">
+        <div class="rounded-xl bg-white/[0.04] border border-white/10 p-4"><p class="font-serif text-3xl text-gold num">${fmtNum(r.days_of_daily_budget)}</p><p class="text-xs text-stone-400 mt-1">hari jatah jajan</p></div>
+        <div class="rounded-xl bg-white/[0.04] border border-white/10 p-4"><p class="font-serif text-3xl num">${fmtNum(r.days_of_food)}</p><p class="text-xs text-stone-400 mt-1">hari jatah makan</p></div>
+        <div class="rounded-xl bg-white/[0.04] border border-white/10 p-4"><p class="font-serif text-3xl num">${fmtNum(r.percent_of_allowance)}%</p><p class="text-xs text-stone-400 mt-1">dari uang saku</p></div>
+      </div>
+      <div class="mt-6 flex flex-wrap gap-2 text-sm">
+        ${r.equivalents.map((q) => `<span class="px-3 py-1.5 rounded-full bg-white/5 border border-white/10">${esc(q.emoji)} ${fmtNum(q.count)} ${esc(q.label)}</span>`).join('')}
+      </div>
+      <div class="mt-6 pt-5 border-t border-white/10 grid sm:grid-cols-2 gap-3 text-sm">
+        <p class="text-stone-400">Saldo aman (setelah tagihan) <span class="block text-white text-base mt-0.5">${money(r.safe_to_spend)}</span></p>
+        <p class="text-stone-400">Sisa jika dibeli <span class="block text-base mt-0.5" style="color:${r.after_purchase < 0 ? '#F87171' : '#6EE7B7'}">${money(r.after_purchase)}</span></p>
+      </div>
+      <p class="mt-5 text-sm text-stone-300 leading-relaxed">💡 ${esc(r.advice)}</p>`;
+  } catch (err) { toast(err.message, 'danger'); }
+});
+
 /* ---------- Inisialisasi ---------- */
 (function init() {
   let saved = false;
@@ -1119,6 +1374,7 @@ $('#voiceText').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.
   $('#billForm').due_date.value = todayISO();
   loadPresets();
   loadBills();
+  loadInsightMini();
   setTab((location.hash || '#ringkasan').slice(1));
 })();
 </script>
