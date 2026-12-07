@@ -1,6 +1,9 @@
 """
-ClearSpend — logika bisnis: seeding data, analitik budget, parser
-input cepat (Ctrl+K & suara), tagihan, OCR struk/QRIS, dan insight.
+ClearSpend — logika bisnis: data per akun, seeding, Limit Adaptif, analisis
+jam rawan, parser input cepat (Ctrl+K & suara), tagihan, OCR struk/QRIS, dan insight.
+
+Hampir semua fungsi menerima argumen `uid` (id akun). uid=None berarti
+"tanpa filter akun" (kompatibel dengan versi lama sebelum ada login).
 """
 import calendar
 import csv
@@ -11,7 +14,7 @@ import re
 
 from sqlalchemy.orm import Session
 
-from models import Bill, Preset, Setting, Transaction
+from models import GUEST_SUB, Bill, Preset, Setting, Transaction, User
 
 # ---------------------------------------------------------------------------
 # Konstanta
@@ -51,6 +54,12 @@ CATEGORY_EMOJI = {
 # Kategori yang TIDAK dihitung sebagai "jajan harian"
 NON_DAILY_CATEGORIES = {"Kos", "Tabungan", "Langganan"}
 
+# Jam rawan belanja impulsif: 22.00 – 04.59
+NIGHT_START_HOUR = 22
+NIGHT_END_HOUR = 5
+IMPULSE_CATEGORIES = {"Belanja", "Hiburan"}
+IMPULSE_MOODS = {"Lapar Mata", "Stres Tugas"}
+
 BULAN_ID = [
     "", "Januari", "Februari", "Maret", "April", "Mei", "Juni",
     "Juli", "Agustus", "September", "Oktober", "November", "Desember",
@@ -73,6 +82,10 @@ def format_rupiah(value) -> str:
 
 def format_tanggal(d: dt.date) -> str:
     return f"{d.day} {BULAN_ID[d.month]} {d.year}"
+
+
+def format_tanggal_pendek(d: dt.date) -> str:
+    return f"{d.day} {BULAN_ID[d.month][:3]}"
 
 
 def add_months(d: dt.date, months: int) -> dt.date:
@@ -113,73 +126,151 @@ def next_occurrence(day_of_month: int, today: dt.date) -> dt.date:
     return add_months(candidate, 1)
 
 
-def get_settings(db: Session) -> Setting:
-    settings = db.query(Setting).first()
+def next_payday(day_of_month: int, today: dt.date) -> dt.date:
+    """Tanggal kiriman berikutnya, SETELAH hari ini (kalau hari ini tanggal kiriman -> bulan depan)."""
+    day_of_month = min(max(int(day_of_month or 1), 1), 28)
+    candidate = dt.date(today.year, today.month, day_of_month)
+    return candidate if candidate > today else add_months(candidate, 1)
+
+
+def is_night(moment) -> bool:
+    """True jika jam berada di rentang jam rawan (22.00–04.59)."""
+    if moment is None:
+        return False
+    return moment.hour >= NIGHT_START_HOUR or moment.hour < NIGHT_END_HOUR
+
+
+def scoped(db: Session, model, uid=None):
+    """Query yang otomatis difilter per akun (uid=None -> semua data, mode lama)."""
+    q = db.query(model)
+    if uid is not None:
+        q = q.filter(model.user_id == uid)
+    return q
+
+
+# ---------------------------------------------------------------------------
+# Akun & pengaturan
+# ---------------------------------------------------------------------------
+def get_guest_user(db: Session) -> User:
+    guest = db.query(User).filter(User.google_sub == GUEST_SUB).first()
+    if guest is None:
+        guest = User(google_sub=GUEST_SUB, name="Tamu", email=None)
+        db.add(guest)
+        db.commit()
+        db.refresh(guest)
+    return guest
+
+
+def get_settings(db: Session, uid=None) -> Setting:
+    """Pengaturan milik akun. Dibuat otomatis (beserta preset default) jika belum ada."""
+    settings = scoped(db, Setting, uid).first()
     if settings is None:
-        settings = Setting(user_name="Mahasiswa", daily_limit=50000, monthly_allowance=2000000)
+        settings = Setting(user_id=uid, user_name="Mahasiswa", daily_limit=50000, monthly_allowance=2000000,
+                           payday_day=1, adaptive_limit=True, night_guard=True)
         db.add(settings)
+        if scoped(db, Preset, uid).first() is None:
+            db.add_all(_build_seed_presets(uid))
         db.commit()
         db.refresh(settings)
     return settings
 
 
+def settings_to_dict(s: Setting) -> dict:
+    return {
+        "user_name": s.user_name,
+        "daily_limit": s.daily_limit,
+        "monthly_allowance": s.monthly_allowance,
+        "payday_day": s.payday_day or 1,
+        "adaptive_limit": bool(s.adaptive_limit) if s.adaptive_limit is not None else True,
+        "night_guard": bool(s.night_guard) if s.night_guard is not None else True,
+    }
+
+
+def claim_guest_data(db: Session, new_uid: int) -> int:
+    """Pindahkan semua data akun tamu ke akun Google pertama yang login di laptop ini."""
+    guest = db.query(User).filter(User.google_sub == GUEST_SUB).first()
+    if guest is None:
+        return 0
+    moved = 0
+    for model in (Transaction, Bill, Preset, Setting):
+        for row in db.query(model).filter(model.user_id == guest.id).all():
+            row.user_id = new_uid
+            moved += 1
+    db.commit()
+    return moved
+
+
 # ---------------------------------------------------------------------------
-# Seeding data dummy (dijalankan otomatis saat database masih kosong)
+# Setup database (dijalankan otomatis saat server menyala)
 # ---------------------------------------------------------------------------
 def seed_database(db: Session) -> bool:
-    """Siapkan database baru: pengaturan default + tombol preset 1-tap.
+    """Siapkan database: migrasi kolom baru, akun tamu, pengaturan & preset default.
 
     Transaksi dan tagihan sengaja DIKOSONGKAN, jadi saldo mulai dari Rp 0 dan
     pengguna mengisi sendiri. Data contoh untuk demo bisa diisi lewat
     Pengaturan -> "Isi Data Contoh".
+    Data lama (sebelum ada fitur login) otomatis menjadi milik akun tamu.
     """
-    if db.query(Setting).first() is not None:
-        return False
-    db.add(Setting(user_name="Mahasiswa", daily_limit=50000, monthly_allowance=2000000))
-    db.add_all(_build_seed_presets())
-    db.commit()
-    return True
+    import database
+
+    database.migrate()
+    guest = get_guest_user(db)
+    adopted = 0
+    for model in (Setting, Transaction, Bill, Preset):
+        for row in db.query(model).filter(model.user_id.is_(None)).all():
+            row.user_id = guest.id
+            adopted += 1
+    if adopted:
+        db.commit()
+    created = scoped(db, Setting, guest.id).first() is None
+    get_settings(db, guest.id)
+    return created
 
 
-def _build_seed_bills(today: dt.date) -> list:
+def _build_seed_bills(today: dt.date, uid=None) -> list:
     return [
-        Bill(name="Bayar Kos Bulanan", amount=850000, due_date=next_occurrence(2, today),
+        Bill(user_id=uid, name="Bayar Kos Bulanan", amount=850000, due_date=next_occurrence(2, today),
              category="Kos", is_recurring=True),
-        Bill(name="Patungan WiFi Kos", amount=50000, due_date=next_occurrence(5, today),
+        Bill(user_id=uid, name="Patungan WiFi Kos", amount=50000, due_date=next_occurrence(5, today),
              category="Langganan", is_recurring=True),
-        Bill(name="Spotify Premium Student", amount=34990, due_date=next_occurrence(10, today),
+        Bill(user_id=uid, name="Spotify Premium Student", amount=34990, due_date=next_occurrence(10, today),
              category="Langganan", is_recurring=True),
-        Bill(name="iCloud+ 50GB", amount=15000, due_date=next_occurrence(20, today),
+        Bill(user_id=uid, name="iCloud+ 50GB", amount=15000, due_date=next_occurrence(20, today),
              category="Langganan", is_recurring=True),
-        Bill(name="Uang Kas Himpunan", amount=25000, due_date=today + dt.timedelta(days=9),
+        Bill(user_id=uid, name="Uang Kas Himpunan", amount=25000, due_date=today + dt.timedelta(days=9),
              category="Lainnya", is_recurring=False),
-        Bill(name="Iuran Kas Kelas", amount=10000, due_date=today - dt.timedelta(days=2),
+        Bill(user_id=uid, name="Iuran Kas Kelas", amount=10000, due_date=today - dt.timedelta(days=2),
              category="Lainnya", is_recurring=False),
     ]
 
 
-def _build_seed_presets() -> list:
+def _build_seed_presets(uid=None) -> list:
     return [
-        Preset(label="Kopi", emoji="☕", amount=18000, category="Kopi & Nongkrong", sort_order=1),
-        Preset(label="Makan Kantin", emoji="🍛", amount=15000, category="Makan", mood="Butuh", sort_order=2),
-        Preset(label="Ojek Online", emoji="🛵", amount=12000, category="Transportasi", mood="Butuh", sort_order=3),
-        Preset(label="Parkir", emoji="🅿️", amount=2000, category="Transportasi", mood="Butuh", sort_order=4),
-        Preset(label="Print Tugas", emoji="🖨️", amount=5000, category="Tugas & Print", mood="Butuh", sort_order=5),
-        Preset(label="Es Teh", emoji="🧋", amount=5000, category="Makan", sort_order=6),
+        Preset(user_id=uid, label="Kopi", emoji="☕", amount=18000, category="Kopi & Nongkrong", sort_order=1),
+        Preset(user_id=uid, label="Makan Kantin", emoji="🍛", amount=15000, category="Makan", mood="Butuh",
+               sort_order=2),
+        Preset(user_id=uid, label="Ojek Online", emoji="🛵", amount=12000, category="Transportasi", mood="Butuh",
+               sort_order=3),
+        Preset(user_id=uid, label="Parkir", emoji="🅿️", amount=2000, category="Transportasi", mood="Butuh",
+               sort_order=4),
+        Preset(user_id=uid, label="Print Tugas", emoji="🖨️", amount=5000, category="Tugas & Print", mood="Butuh",
+               sort_order=5),
+        Preset(user_id=uid, label="Es Teh", emoji="🧋", amount=5000, category="Makan", sort_order=6),
     ]
 
 
-def _build_seed_transactions(today: dt.date) -> list:
+def _build_seed_transactions(today: dt.date, uid=None) -> list:
     rng = random.Random(2026)
     start = add_months(today.replace(day=1), -2)
     rows = []
 
-    def tx(day, title, amount, category, mood=None, type_="expense", source="manual"):
+    def tx(day, title, amount, category, mood=None, type_="expense", source="manual", hours=None):
+        hour = rng.choice(hours) if hours else rng.randint(7, 21)
         rows.append(
             Transaction(
-                date=day, title=title, amount=int(amount), type=type_, category=category,
+                user_id=uid, date=day, title=title, amount=int(amount), type=type_, category=category,
                 mood=mood, source=source,
-                created_at=dt.datetime.combine(day, dt.time(rng.randint(7, 22), rng.randint(0, 59))),
+                created_at=dt.datetime.combine(day, dt.time(hour, rng.randint(0, 59))),
             )
         )
 
@@ -196,6 +287,7 @@ def _build_seed_transactions(today: dt.date) -> list:
     belanja = [("Checkout kaos oversize", 129000), ("Skincare promo tanggal kembar", 98000),
                ("Gantungan kunci lucu", 35000), ("Case HP baru", 65000)]
     stres = [("Snack & coklat minimarket", 27000), ("Boba pas deadline", 28000), ("Mie instan stok begadang", 22000)]
+    LATE = [22, 23, 23, 0, 1]  # checkout tengah malam
 
     day = start
     while day < today:
@@ -203,11 +295,11 @@ def _build_seed_transactions(today: dt.date) -> list:
         weekend = day.weekday() >= 5
 
         if dom == 1:
-            tx(day, "Kiriman uang saku dari Ortu", 2000000, "Uang Saku", type_="income")
+            tx(day, "Kiriman uang saku dari Ortu", 2000000, "Uang Saku", type_="income", hours=[8, 9, 10])
         if dom == 15:
-            tx(day, "Gaji part-time barista", 750000, "Part-time", type_="income")
+            tx(day, "Gaji part-time barista", 750000, "Part-time", type_="income", hours=[16, 17])
         if dom == 2:
-            tx(day, "Bayar Kos Bulanan", 850000, "Kos", mood="Butuh", source="bill")
+            tx(day, "Bayar Kos Bulanan", 850000, "Kos", mood="Butuh", source="bill", hours=[9, 10])
         if dom == 5:
             tx(day, "Patungan WiFi Kos", 50000, "Langganan", mood="Butuh", source="bill")
         if dom == 10:
@@ -219,57 +311,60 @@ def _build_seed_transactions(today: dt.date) -> list:
 
         if rng.random() < 0.45:
             t, a = rng.choice(sarapan)
-            tx(day, t, a, "Makan", "Butuh")
+            tx(day, t, a, "Makan", "Butuh", hours=[7, 8, 9])
         t, a = rng.choice(siang)
-        tx(day, t, a, "Makan", rng.choice(["Butuh", "Butuh", "Lapar Mata"]))
+        tx(day, t, a, "Makan", rng.choice(["Butuh", "Butuh", "Lapar Mata"]), hours=[11, 12, 13])
         if rng.random() < 0.6:
             t, a = rng.choice(malam)
-            tx(day, t, a, "Makan", rng.choice(["Butuh", "Lapar Mata", "Stres Tugas"]))
+            tx(day, t, a, "Makan", rng.choice(["Butuh", "Lapar Mata", "Stres Tugas"]), hours=[18, 19, 20, 21, 22])
         if rng.random() < 0.35:
             t, a = rng.choice(kopi)
-            tx(day, t, a, "Kopi & Nongkrong", rng.choice(["Nugas di Kafe", "Nugas di Kafe", "Lapar Mata"]))
+            tx(day, t, a, "Kopi & Nongkrong", rng.choice(["Nugas di Kafe", "Nugas di Kafe", "Lapar Mata"]),
+               hours=[10, 14, 15, 16, 20])
         if rng.random() < 0.30:
             tx(day, rng.choice(["Gojek ke kampus", "Grab pulang malam", "Maxim ke perpus kota"]),
                rng.choice([10000, 12000, 15000, 18000]), "Transportasi", "Butuh")
         if rng.random() < 0.45:
-            tx(day, "Parkir motor kampus", 2000, "Transportasi", "Butuh")
+            tx(day, "Parkir motor kampus", 2000, "Transportasi", "Butuh", hours=[7, 8, 13])
         if not weekend and rng.random() < 0.20:
             tx(day, rng.choice(["Print laporan praktikum", "Fotokopi modul", "Jilid makalah"]),
                rng.choice([3000, 5000, 8000, 12000]), "Tugas & Print", "Butuh")
         if weekend and rng.random() < 0.45:
             t, a = rng.choice(nongkrong)
             tx(day, t, a, "Hiburan" if "Nonton" in t or "Karaoke" in t else "Kopi & Nongkrong",
-               "Traktir/Nongkrong")
-        if rng.random() < 0.06:
+               "Traktir/Nongkrong", hours=[16, 19, 20, 21])
+        if rng.random() < 0.08:
             t, a = rng.choice(belanja)
-            tx(day, t, a, "Belanja", "Lapar Mata")
+            tx(day, t, a, "Belanja", "Lapar Mata", hours=LATE)
         if rng.random() < 0.08:
             t, a = rng.choice(stres)
-            tx(day, t, a, "Makan", "Stres Tugas")
+            tx(day, t, a, "Makan", "Stres Tugas", hours=LATE)
         if rng.random() < 0.04:
             tx(day, "Isi bensin motor", 25000, "Transportasi", "Butuh")
 
         day += dt.timedelta(days=1)
 
-    # Transaksi hari ini dibuat tetap (66% dari batas Rp 50.000) supaya
-    # demo notifikasi peringatan & limit langsung terasa.
+    # Transaksi hari ini dibuat tetap supaya demo notifikasi langsung terasa.
     if today.day == 1:
-        tx(today, "Kiriman uang saku dari Ortu", 2000000, "Uang Saku", type_="income")
+        tx(today, "Kiriman uang saku dari Ortu", 2000000, "Uang Saku", type_="income", hours=[8])
     if today.day == 15:
-        tx(today, "Gaji part-time barista", 750000, "Part-time", type_="income")
-    tx(today, "Nasi uduk + teh manis", 13000, "Makan", "Butuh")
-    tx(today, "Es kopi susu gula aren", 20000, "Kopi & Nongkrong", "Nugas di Kafe")
+        tx(today, "Gaji part-time barista", 750000, "Part-time", type_="income", hours=[16])
+    tx(today, "Nasi uduk + teh manis", 13000, "Makan", "Butuh", hours=[7])
+    tx(today, "Es kopi susu gula aren", 20000, "Kopi & Nongkrong", "Nugas di Kafe", hours=[10])
     return rows
 
 
 # ---------------------------------------------------------------------------
-# Transaksi, budget harian & ringkasan bulanan
+# Transaksi, Limit Adaptif & ringkasan bulanan
 # ---------------------------------------------------------------------------
 def transaction_to_dict(t: Transaction) -> dict:
+    created = t.created_at
     return {
         "id": t.id,
         "date": t.date.isoformat(),
         "date_label": f"{t.date.day} {BULAN_ID[t.date.month][:3]}",
+        "time": created.strftime("%H.%M") if created else None,
+        "is_night": is_night(created),
         "title": t.title,
         "amount": t.amount,
         "type": t.type,
@@ -286,33 +381,160 @@ def is_daily_spend(t: Transaction) -> bool:
     return t.type == "expense" and t.category not in NON_DAILY_CATEGORIES and t.source != "bill"
 
 
-def get_month_transactions(db: Session, year: int, month: int) -> list:
+def is_impulsive(t) -> bool:
+    return t.type == "expense" and (t.category in IMPULSE_CATEGORIES or (t.mood or "") in IMPULSE_MOODS)
+
+
+def get_month_transactions(db: Session, year: int, month: int, uid=None) -> list:
     start, end = month_bounds(year, month)
     return (
-        db.query(Transaction)
+        scoped(db, Transaction, uid)
         .filter(Transaction.date >= start, Transaction.date < end)
         .order_by(Transaction.date.desc(), Transaction.id.desc())
         .all()
     )
 
 
-def daily_status(db: Session, day: dt.date = None) -> dict:
-    """Status 'Daily Budget Guard' + pesan notifikasi pintar."""
+def adaptive_budget(db: Session, uid=None, today: dt.date = None) -> dict:
+    """Limit Adaptif: sesuaikan jatah harian dengan saldo & sisa hari sampai kiriman berikutnya.
+
+    Contoh: saldo aman Rp 240.000, kiriman tgl 1 masih 8 hari lagi -> limit Rp 30.000/hari,
+    walaupun target yang disetel Rp 50.000.
+    """
+    today = today or dt.date.today()
+    settings = get_settings(db, uid)
+    target = max(int(settings.daily_limit or 0), 1)
+    enabled = settings.adaptive_limit is None or bool(settings.adaptive_limit)
+    payday_dom = min(max(int(settings.payday_day or 1), 1), 28)
+    payday = next_payday(payday_dom, today)
+    days_left = max((payday - today).days, 1)
+
+    rows = scoped(db, Transaction, uid).filter(Transaction.date <= today).all()
+    has_income = any(t.type == "income" for t in rows)
+    before = [t for t in rows if t.date < today]
+    today_rows = [t for t in rows if t.date == today]
+    balance_before = sum(t.amount if t.type == "income" else -t.amount for t in before)
+    today_income = sum(t.amount for t in today_rows if t.type == "income")
+    today_fixed = sum(t.amount for t in today_rows if t.type == "expense" and not is_daily_spend(t))
+    today_daily = sum(t.amount for t in today_rows if is_daily_spend(t))
+
+    unpaid = scoped(db, Bill, uid).filter(Bill.is_paid.is_(False), Bill.due_date < payday).all()
+    reserved = sum(b.amount for b in unpaid)
+
+    # Uang yang boleh dipakai jajan mulai hari ini sampai sehari sebelum kiriman
+    available = balance_before + today_income - today_fixed - reserved
+    raw_limit = max(available, 0) / days_left
+    adaptive_limit = int(raw_limit // 500 * 500)
+
+    active = enabled and has_income
+    lowered = active and adaptive_limit < target
+    effective = min(target, adaptive_limit) if active else target
+
+    # Prediksi kapan uang habis dengan ritme jajan 14 hari terakhir
+    since = today - dt.timedelta(days=14)
+    window = [t for t in before if t.date >= since and is_daily_spend(t)]
+    first_day = min((t.date for t in rows), default=today)
+    window_days = max(min(14, (today - max(first_day, since)).days), 1)
+    avg_daily = round(sum(t.amount for t in window) / window_days) if window else 0
+    free_now = available - today_daily
+    runway_date = None
+    shortfall_days = 0
+    if active and avg_daily > 0:
+        runway_days = max(int(free_now // avg_daily), 0)
+        runway_date = today + dt.timedelta(days=runway_days)
+        if runway_date < payday:
+            shortfall_days = (payday - runway_date).days
+
+    payday_label = format_tanggal_pendek(payday)
+    if not enabled:
+        message = "Limit adaptif dimatikan. Limit harian memakai target tetap."
+    elif not has_income:
+        message = "Catat uang masuk (mis. kiriman/uang saku) dulu supaya Limit Adaptif bisa menghitung."
+    elif available <= 0:
+        message = (f"Saldo aman sudah habis sebelum kiriman {payday_label} ({days_left} hari lagi). "
+                   f"Tahan jajan dulu, pakai hanya untuk kebutuhan.")
+    elif shortfall_days > 0:
+        message = (f"Uangmu diprediksi habis tgl {format_tanggal_pendek(runway_date)}, kiriman tgl {payday_label} "
+                   f"→ kurang {shortfall_days} hari. "
+                   + (f"Limit harian disesuaikan dari {format_rupiah(target)} ke {format_rupiah(effective)}."
+                      if lowered else f"Jaga jajan maksimal {format_rupiah(adaptive_limit)}/hari."))
+    elif lowered:
+        message = (f"Supaya cukup sampai kiriman tgl {payday_label} ({days_left} hari lagi), "
+                   f"limit harian disesuaikan dari {format_rupiah(target)} ke {format_rupiah(effective)}.")
+    else:
+        message = (f"Aman sampai kiriman tgl {payday_label} ({days_left} hari lagi). "
+                   f"Limit tetap {format_rupiah(target)}/hari (batas aman maksimal "
+                   f"{format_rupiah(adaptive_limit)}/hari).")
+
+    return {
+        "enabled": enabled,
+        "active": active,
+        "lowered": lowered,
+        "target_limit": target,
+        "adaptive_limit": adaptive_limit,
+        "effective_limit": effective,
+        "next_payday": payday.isoformat(),
+        "next_payday_label": payday_label,
+        "days_to_payday": days_left,
+        "available": available,
+        "free_now": free_now,
+        "reserved_bills": reserved,
+        "avg_daily_spend": avg_daily,
+        "runway_date": runway_date.isoformat() if runway_date else None,
+        "runway_date_label": format_tanggal_pendek(runway_date) if runway_date else None,
+        "shortfall_days": shortfall_days,
+        "message": message,
+    }
+
+
+def night_status(settings: Setting = None, now: dt.datetime = None) -> dict:
+    now = now or dt.datetime.now()
+    enabled = settings is None or settings.night_guard is None or bool(settings.night_guard)
+    active = enabled and is_night(now)
+    return {
+        "enabled": enabled,
+        "active": active,
+        "time": now.strftime("%H.%M"),
+        "window": f"{NIGHT_START_HOUR:02d}.00–{NIGHT_END_HOUR:02d}.00",
+        "message": (f"🌙 Sekarang jam {now.strftime('%H.%M')}, masuk jam rawan belanja impulsif. "
+                    f"Mau checkout? Masukkan keranjang dulu, putuskan besok pagi.") if active else None,
+    }
+
+
+def night_warning_for(t: Transaction, settings: Setting = None, now: dt.datetime = None):
+    """Pesan peringatan jika transaksi impulsif/besar dicatat di jam rawan."""
+    now = now or dt.datetime.now()
+    status = night_status(settings, now)
+    if not status["active"] or t.type != "expense":
+        return None
+    if is_impulsive(t) or t.amount >= 100000:
+        return (f"🌙 Transaksi {format_rupiah(t.amount)} ini dicatat jam {status['time']} (jam rawan). "
+                f"Lain kali, kalau bukan kebutuhan, tunda dan putuskan besok pagi ya.")
+    return None
+
+
+def daily_status(db: Session, day: dt.date = None, uid=None) -> dict:
+    """Status 'Daily Budget Guard' (memakai Limit Adaptif) + pesan notifikasi pintar."""
     day = day or dt.date.today()
-    settings = get_settings(db)
-    limit = max(int(settings.daily_limit or 0), 1)
-    rows = db.query(Transaction).filter(Transaction.date == day).all()
+    settings = get_settings(db, uid)
+    adaptive = adaptive_budget(db, uid, day)
+    limit = adaptive["effective_limit"]
+    rows = scoped(db, Transaction, uid).filter(Transaction.date == day).all()
     spent = sum(t.amount for t in rows if is_daily_spend(t))
     remaining = limit - spent
-    percent = round(spent / limit * 100, 1)
+    percent = round(spent / limit * 100, 1) if limit > 0 else (100.0 if spent > 0 else 0.0)
+    label = "limit adaptif" if adaptive["lowered"] else "target"
 
-    if percent >= 100:
+    if limit <= 0:
+        level = "over"
+        message = "🚨 Saldo aman sudah habis sebelum kiriman berikutnya. Jajan hari ini sebaiknya ditahan dulu."
+    elif percent >= 100:
         level = "over"
         if spent == limit:
             message = f"🚨 Limit Harian Tercapai! Jatah jajanmu hari ini sudah habis ({format_rupiah(limit)})."
         else:
             message = (f"🚨 Limit Harian Terlewati! Pengeluaranmu hari ini lebih {format_rupiah(spent - limit)} "
-                       f"dari target {format_rupiah(limit)}.")
+                       f"dari {label} {format_rupiah(limit)}.")
     elif percent >= 80:
         level = "warning"
         message = f"⚠️ Hati-hati, jatah jajanmu hari ini tinggal {format_rupiah(remaining)} lagi."
@@ -324,18 +546,21 @@ def daily_status(db: Session, day: dt.date = None) -> dict:
         "date": day.isoformat(),
         "date_label": f"{HARI_ID[day.weekday()]}, {format_tanggal(day)}",
         "limit": limit,
+        "target_limit": adaptive["target_limit"],
         "spent": spent,
         "remaining": remaining,
         "percent": percent,
         "level": level,
         "message": message,
         "count": len([t for t in rows if is_daily_spend(t)]),
+        "adaptive": adaptive,
+        "night": night_status(settings),
     }
 
 
-def monthly_summary(db: Session, year: int, month: int) -> dict:
-    settings = get_settings(db)
-    rows = get_month_transactions(db, year, month)
+def monthly_summary(db: Session, year: int, month: int, uid=None) -> dict:
+    settings = get_settings(db, uid)
+    rows = get_month_transactions(db, year, month, uid)
     start, end = month_bounds(year, month)
     today = dt.date.today()
     days_in_month = (end - start).days
@@ -346,6 +571,8 @@ def monthly_summary(db: Session, year: int, month: int) -> dict:
     by_cat = {}
     by_mood = {}
     daily = [0] * days_in_month
+    hours = [0] * 24
+    night = {"amount": 0, "count": 0, "impulsive_count": 0, "impulsive_amount": 0}
     for t in rows:
         if t.type != "expense":
             continue
@@ -358,6 +585,14 @@ def monthly_summary(db: Session, year: int, month: int) -> dict:
             m["count"] += 1
         if is_daily_spend(t):
             daily[t.date.day - 1] += t.amount
+        if t.created_at is not None and t.source != "bill" and t.category not in NON_DAILY_CATEGORIES:
+            hours[t.created_at.hour] += t.amount
+            if is_night(t.created_at):
+                night["amount"] += t.amount
+                night["count"] += 1
+                if is_impulsive(t):
+                    night["impulsive_count"] += 1
+                    night["impulsive_amount"] += t.amount
 
     categories = sorted(by_cat.values(), key=lambda x: x["amount"], reverse=True)
     for c in categories:
@@ -377,6 +612,8 @@ def monthly_summary(db: Session, year: int, month: int) -> dict:
 
     flexible = [c for c in categories if c["category"] not in ("Kos", "Tabungan")]
     top = flexible[0] if flexible else (categories[0] if categories else None)
+    flexible_total = sum(c["amount"] for c in flexible)
+    night["share"] = round(night["amount"] / flexible_total * 100, 1) if flexible_total else 0
 
     summary = {
         "month": f"{year:04d}-{month:02d}",
@@ -387,6 +624,9 @@ def monthly_summary(db: Session, year: int, month: int) -> dict:
         "categories": categories,
         "moods": moods,
         "daily": [{"day": i + 1, "amount": v} for i, v in enumerate(daily)],
+        "hours": [{"hour": h, "amount": v, "is_night": h >= NIGHT_START_HOUR or h < NIGHT_END_HOUR}
+                  for h, v in enumerate(hours)],
+        "night": night,
         "daily_limit": limit,
         "days_elapsed": elapsed,
         "days_in_month": days_in_month,
@@ -430,10 +670,10 @@ def financial_score(s: dict) -> dict:
     return {"value": score, "label": label}
 
 
-def available_months(db: Session) -> list:
+def available_months(db: Session, uid=None) -> list:
     today = dt.date.today()
-    first = db.query(Transaction).order_by(Transaction.date.asc()).first()
-    last = db.query(Transaction).order_by(Transaction.date.desc()).first()
+    first = scoped(db, Transaction, uid).order_by(Transaction.date.asc()).first()
+    last = scoped(db, Transaction, uid).order_by(Transaction.date.desc()).first()
     start = (first.date if first else today).replace(day=1)
     end = max(last.date if last else today, today).replace(day=1)
     months = []
@@ -462,10 +702,11 @@ def build_csv(rows: list) -> str:
     """CSV (pemisah titik koma agar langsung rapi di Excel Indonesia)."""
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter=";")
-    writer.writerow(["Tanggal", "Keterangan", "Jenis", "Kategori", "Mood", "Sumber Input", "Nominal (Rp)"])
+    writer.writerow(["Tanggal", "Jam", "Keterangan", "Jenis", "Kategori", "Mood", "Sumber Input", "Nominal (Rp)"])
     for t in sorted(rows, key=lambda r: (r.date, r.id)):
         writer.writerow([
             t.date.isoformat(),
+            t.created_at.strftime("%H:%M") if t.created_at else "",
             t.title,
             "Pemasukan" if t.type == "income" else "Pengeluaran",
             t.category,
@@ -476,21 +717,21 @@ def build_csv(rows: list) -> str:
     return buf.getvalue()
 
 
-def reset_data(db: Session, with_demo: bool = False) -> dict:
-    """Hapus semua transaksi & tagihan. Pengaturan dan preset tetap disimpan.
+def reset_data(db: Session, with_demo: bool = False, uid=None) -> dict:
+    """Hapus semua transaksi & tagihan milik akun. Pengaturan dan preset tetap disimpan.
 
     with_demo=True -> isi ulang dengan data contoh mahasiswa.
     """
     removed = 0
     for model in (Transaction, Bill):
-        for row in db.query(model).all():
+        for row in scoped(db, model, uid).all():
             db.delete(row)
             removed += 1
     db.commit()
     if with_demo:
         today = dt.date.today()
-        db.add_all(_build_seed_transactions(today))
-        db.add_all(_build_seed_bills(today))
+        db.add_all(_build_seed_transactions(today, uid))
+        db.add_all(_build_seed_bills(today, uid))
         db.commit()
     return {"removed": removed, "with_demo": with_demo}
 
@@ -799,10 +1040,10 @@ def bill_to_dict(b: Bill, today: dt.date = None) -> dict:
     }
 
 
-def bills_overview(db: Session) -> dict:
+def bills_overview(db: Session, uid=None) -> dict:
     today = dt.date.today()
-    unpaid = db.query(Bill).filter(Bill.is_paid.is_(False)).order_by(Bill.due_date.asc()).all()
-    paid = db.query(Bill).filter(Bill.is_paid.is_(True)).order_by(Bill.paid_at.desc()).limit(8).all()
+    unpaid = scoped(db, Bill, uid).filter(Bill.is_paid.is_(False)).order_by(Bill.due_date.asc()).all()
+    paid = scoped(db, Bill, uid).filter(Bill.is_paid.is_(True)).order_by(Bill.paid_at.desc()).limit(8).all()
     horizon = today + dt.timedelta(days=30)
     reserved = sum(b.amount for b in unpaid if b.due_date <= horizon)
     return {
@@ -819,7 +1060,7 @@ def pay_bill(db: Session, bill: Bill) -> Transaction:
     """Tandai lunas -> catat ke pengeluaran -> buat tagihan bulan depan (jika rutin)."""
     today = dt.date.today()
     trx = Transaction(
-        date=today, title=bill.name, amount=bill.amount, type="expense",
+        user_id=bill.user_id, date=today, title=bill.name, amount=bill.amount, type="expense",
         category=bill.category, mood="Butuh", source="bill",
         note=f"Pelunasan tagihan jatuh tempo {format_tanggal(bill.due_date)}",
     )
@@ -829,7 +1070,8 @@ def pay_bill(db: Session, bill: Bill) -> Transaction:
     bill.paid_at = dt.datetime.now()
     bill.transaction_id = trx.id
     if bill.is_recurring:
-        db.add(Bill(name=bill.name, amount=bill.amount, due_date=add_months(bill.due_date, 1),
+        db.add(Bill(user_id=bill.user_id, name=bill.name, amount=bill.amount,
+                    due_date=add_months(bill.due_date, 1),
                     category=bill.category, is_recurring=True))
     db.commit()
     db.refresh(trx)
@@ -1117,9 +1359,9 @@ def process_receipt(data: bytes, filename: str = "") -> dict:
 # ---------------------------------------------------------------------------
 # Peta aliran uang (Sankey), Insight, dan Kalkulator "Sebelum Checkout"
 # ---------------------------------------------------------------------------
-def cashflow_data(db: Session, year: int, month: int) -> dict:
-    s = monthly_summary(db, year, month)
-    rows = get_month_transactions(db, year, month)
+def cashflow_data(db: Session, year: int, month: int, uid=None) -> dict:
+    s = monthly_summary(db, year, month, uid)
+    rows = get_month_transactions(db, year, month, uid)
     incomes = {}
     for t in rows:
         if t.type == "income":
@@ -1177,9 +1419,9 @@ def cashflow_data(db: Session, year: int, month: int) -> dict:
     }
 
 
-def generate_insights(db: Session, year: int, month: int) -> list:
-    s = monthly_summary(db, year, month)
-    rows = get_month_transactions(db, year, month)
+def generate_insights(db: Session, year: int, month: int, uid=None) -> list:
+    s = monthly_summary(db, year, month, uid)
+    rows = get_month_transactions(db, year, month, uid)
     insights = []
     flexible_expense = sum(c["amount"] for c in s["categories"] if c["category"] not in ("Kos", "Tabungan"))
 
@@ -1241,26 +1483,29 @@ def generate_insights(db: Session, year: int, month: int) -> list:
                     f"{format_rupiah(s['daily_limit'])}.",
         })
 
+    night = s["night"]
+    if night["count"] and (night["share"] >= 8 or night["impulsive_count"] >= 2):
+        insights.append({
+            "tone": "danger" if night["impulsive_count"] >= 3 else "warning", "icon": "🌙",
+            "title": f"Jam rawan {NIGHT_START_HOUR:02d}.00–{NIGHT_END_HOUR:02d}.00",
+            "body": (f"{night['count']} transaksi ({format_rupiah(night['amount'])}, {night['share']}% pengeluaran "
+                     f"fleksibel) terjadi larut malam, {night['impulsive_count']} di antaranya belanja impulsif "
+                     f"({format_rupiah(night['impulsive_amount'])}). Aturan baru: checkout malam = putuskan besok pagi."),
+        })
+
     today = dt.date.today()
-    if (year, month) == (today.year, today.month) and s["days_elapsed"] >= 3:
-        daily_total = sum(d["amount"] for d in s["daily"][: s["days_elapsed"]])
-        avg = daily_total / s["days_elapsed"]
-        remaining_days = s["days_in_month"] - s["days_elapsed"]
-        _, end = month_bounds(year, month)
-        unpaid = db.query(Bill).filter(Bill.is_paid.is_(False), Bill.due_date < end).all()
-        projected_left = s["balance"] - avg * remaining_days - sum(b.amount for b in unpaid)
-        if projected_left < 0:
+    if (year, month) == (today.year, today.month):
+        a = adaptive_budget(db, uid, today)
+        if a["active"] and (a["shortfall_days"] > 0 or a["available"] <= 0):
             insights.append({
-                "tone": "danger", "icon": "📉", "title": "Prediksi boncos akhir bulan",
-                "body": f"Dengan ritme {format_rupiah(avg)}/hari + tagihan tersisa, kamu diprediksi kurang "
-                        f"{format_rupiah(-projected_left)} sebelum kiriman berikutnya.",
+                "tone": "danger", "icon": "📉", "title": "Prediksi uang habis sebelum kiriman",
+                "body": a["message"],
             })
-        else:
-            insights.append({
-                "tone": "good", "icon": "🌿", "title": "Proyeksi akhir bulan aman",
-                "body": f"Dengan ritme {format_rupiah(avg)}/hari, diperkirakan masih tersisa "
-                        f"{format_rupiah(projected_left)} di akhir bulan.",
-            })
+        elif a["active"] and a["lowered"]:
+            insights.append({"tone": "warning", "icon": "🎯", "title": "Limit Adaptif aktif", "body": a["message"]})
+        elif a["active"]:
+            insights.append({"tone": "good", "icon": "🌿", "title": "Aman sampai kiriman berikutnya",
+                             "body": a["message"]})
 
     if not insights:
         insights.append({"tone": "good", "icon": "🌿", "title": "Pola belanjamu sehat",
@@ -1270,23 +1515,29 @@ def generate_insights(db: Session, year: int, month: int) -> list:
     return insights[:6]
 
 
-def checkout_calculator(db: Session, price: int, item_name: str = "") -> dict:
-    settings = get_settings(db)
+def checkout_calculator(db: Session, price: int, item_name: str = "", uid=None, now: dt.datetime = None) -> dict:
+    settings = get_settings(db, uid)
+    now = now or dt.datetime.now()
     today = dt.date.today()
-    s = monthly_summary(db, today.year, today.month)
-    daily_limit = max(settings.daily_limit, 1)
+    s = monthly_summary(db, today.year, today.month, uid)
+    adaptive = adaptive_budget(db, uid, today)
+    daily_limit = max(adaptive["effective_limit"], 1)
     allowance = max(settings.monthly_allowance or 0, s["income"], 1)
 
     since = today - dt.timedelta(days=30)
-    makan = db.query(Transaction).filter(Transaction.date >= since, Transaction.type == "expense",
-                                         Transaction.category == "Makan").all()
+    makan = scoped(db, Transaction, uid).filter(Transaction.date >= since, Transaction.type == "expense",
+                                                Transaction.category == "Makan").all()
     avg_food = round(sum(t.amount for t in makan) / 30) if makan else int(daily_limit * 0.6)
     avg_food = max(avg_food, 1)
 
-    unpaid = db.query(Bill).filter(Bill.is_paid.is_(False),
-                                   Bill.due_date <= today + dt.timedelta(days=30)).all()
-    reserved = sum(b.amount for b in unpaid)
-    safe_to_spend = s["balance"] - reserved
+    if adaptive["active"]:
+        reserved = adaptive["reserved_bills"]
+        safe_to_spend = adaptive["free_now"]
+    else:
+        unpaid = scoped(db, Bill, uid).filter(Bill.is_paid.is_(False),
+                                              Bill.due_date <= today + dt.timedelta(days=30)).all()
+        reserved = sum(b.amount for b in unpaid)
+        safe_to_spend = s["balance"] - reserved
 
     days_budget = price / daily_limit
     days_food = price / avg_food
@@ -1312,6 +1563,14 @@ def checkout_calculator(db: Session, price: int, item_name: str = "") -> dict:
         level, verdict = "good", "Ringan"
         advice = "Aman untuk dompet. Tetap catat ya!"
 
+    night = night_status(settings, now)
+    if night["active"]:
+        if level in ("good", "info"):
+            level = "warning"
+        verdict = "Putuskan besok pagi"
+        advice = (f"Sekarang jam {night['time']} (jam rawan {night['window']}). Keputusan belanja malam hari "
+                  f"lebih sering impulsif. Simpan di keranjang dulu, cek lagi besok pagi. " + advice)
+
     name = item_name.strip() or "barang"
     return {
         "price": price,
@@ -1335,4 +1594,7 @@ def checkout_calculator(db: Session, price: int, item_name: str = "") -> dict:
         "level": level,
         "verdict": verdict,
         "advice": advice,
+        "night": night,
+        "adaptive_lowered": adaptive["lowered"],
+        "target_limit": adaptive["target_limit"],
     }
