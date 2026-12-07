@@ -23,6 +23,8 @@
   .mic-live { animation: micPulse 1.2s ease-in-out infinite; }
   @keyframes micPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(220,38,38,.35); } 50% { box-shadow: 0 0 0 14px rgba(220,38,38,0); } }
   .dropzone.drag { border-color: #C5A059; background: rgba(197,160,89,.06); }
+  .modal { overflow-y: auto; padding-bottom: 3rem; }
+  .modal > [data-close]:first-child { position: fixed; }
   kbd { font-family: inherit; font-size: .7rem; border: 1px solid #E7E5E4; border-bottom-width: 2px; border-radius: .4rem; padding: .05rem .4rem; background: #fff; color: #57534E; }
 </style>
 {% endblock %}
@@ -48,6 +50,15 @@
       <button id="openQuickbar" class="hidden md:flex items-center gap-2 text-sm text-stone-500 btn-ghost !py-1.5" title="Quick-Bar">
         <span>Catat cepat</span><kbd>Ctrl</kbd><kbd>K</kbd>
       </button>
+      {% if me.logged_in %}
+      <div class="hidden sm:flex items-center gap-2 pl-1 pr-3 py-1 rounded-full hairline bg-white" title="{{ me.email or '' }}">
+        {% if me.picture %}<img src="{{ me.picture }}" referrerpolicy="no-referrer" class="w-7 h-7 rounded-full object-cover" alt="">{% else %}<span class="w-7 h-7 rounded-full bg-obsidian text-gold grid place-items-center text-xs">{{ (me.name or 'U')[:1] }}</span>{% endif %}
+        <span class="text-sm max-w-[120px] truncate">{{ me.name }}</span>
+      </div>
+      <a href="/auth/logout" id="logoutLink" class="text-xs text-stone-500 hover:text-obsidian px-1">Keluar</a>
+      {% else %}
+      <a href="/auth/google/login" id="googleLogin" class="flex items-center gap-2 text-sm btn-ghost !py-1.5 !px-3" title="Masuk dengan Google agar data tersimpan di akunmu"><svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-2.9-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg><span class="hidden sm:inline">Masuk dengan Google</span></a>
+      {% endif %}
       <button id="privacyBtn" class="w-9 h-9 grid place-items-center rounded-full hairline bg-white hover:border-stone-400 transition" title="Mode Privasi (Alt+P)">
         <svg id="eyeOpen" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
         <svg id="eyeClosed" hidden width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
@@ -71,6 +82,11 @@
 
   <!-- Banner peringatan budget harian -->
   <div id="budgetBanner" hidden class="mb-6 rounded-2xl px-5 py-4 flex items-start gap-3 border text-sm fade-up"></div>
+  <!-- Banner jam rawan (22.00–05.00) -->
+  <div id="nightBanner" hidden class="mb-6 rounded-2xl px-5 py-4 flex flex-wrap items-center gap-3 bg-obsidian text-stone-200 text-sm shadow-lift fade-up">
+    <p data-night-text class="flex-1 font-medium"></p>
+    <button data-goto="checkout" class="text-xs text-gold underline underline-offset-4 shrink-0">Cek dulu di Sebelum Checkout →</button>
+  </div>
 
   <!-- ======================= TAB: RINGKASAN ======================= -->
   <section data-panel="ringkasan" class="space-y-6">
@@ -81,7 +97,7 @@
           <div>
             <p id="heroLabel" class="text-[11px] uppercase tracking-[0.24em] text-stone-400">Sisa Jatah Jajan Hari Ini</p>
             <p id="heroRemaining" class="font-serif text-5xl md:text-6xl mt-4 num" data-money="0">Rp 0</p>
-            <p class="text-stone-400 text-sm mt-2">dari target <span id="heroLimit" class="num" data-money="0">Rp 0</span> per hari</p>
+            <p class="text-stone-400 text-sm mt-2"><span id="heroLimitLabel">dari target</span> <span id="heroLimit" class="num" data-money="0">Rp 0</span> per hari <span id="heroTarget" hidden class="num line-through text-stone-500 ml-1" data-money="0"></span></p>
           </div>
           <span id="heroLevel" class="shrink-0 text-xs px-3 py-1.5 rounded-full border border-white/15 bg-white/5 text-stone-300">Daily Budget Guard</span>
         </div>
@@ -91,6 +107,13 @@
         <div class="mt-2.5 flex justify-between text-xs text-stone-400">
           <span>Terpakai <span id="heroSpent" class="num" data-money="0">Rp 0</span></span>
           <span id="heroPercent" class="num">0%</span>
+        </div>
+        <div id="adaptiveNote" hidden class="mt-5 rounded-xl border border-gold/30 bg-gold/10 px-4 py-3 text-sm flex items-start gap-3">
+          <span class="text-base leading-5">🎯</span>
+          <div class="flex-1">
+            <p class="text-[10px] uppercase tracking-[0.2em] text-gold font-semibold">Limit Adaptif</p>
+            <p id="adaptiveText" class="mt-1 text-stone-200 leading-relaxed"></p>
+          </div>
         </div>
         <div class="mt-7 grid grid-cols-3 gap-3 text-xs">
           <div class="rounded-xl bg-white/[0.04] border border-white/10 p-3.5">
@@ -335,6 +358,14 @@
         <div id="dailyWrap" class="chart-sensitive mt-4 h-[280px] relative"><canvas id="dailyChart"></canvas></div>
       </div>
     </div>
+    <div class="card p-6 shadow-soft">
+      <div class="flex flex-wrap items-end justify-between gap-2">
+        <div><p class="label">Pengeluaran per Jam</p><p id="hourCaption" class="text-sm text-stone-600 mt-1"></p></div>
+        <span class="text-xs text-stone-500 flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm bg-crimson inline-block"></i>Jam rawan 22.00–05.00</span>
+      </div>
+      <div id="hourBars" class="chart-sensitive mt-5 h-40 flex items-end gap-1"></div>
+      <div class="mt-1.5 grid grid-cols-4 text-[10px] text-stone-400 num"><span>00.00</span><span>06.00</span><span>12.00</span><span class="flex justify-between">18.00<span>23.00</span></span></div>
+    </div>
     <div class="grid lg:grid-cols-3 gap-6">
       <div class="lg:col-span-2">
         <p class="label mb-3">Insight Otomatis</p>
@@ -378,12 +409,17 @@
 
 <div id="modal-settings" class="modal fixed inset-0 z-50 hidden">
   <div class="absolute inset-0 bg-obsidian/40 backdrop-blur-sm" data-close></div>
-  <form id="settingsForm" class="relative mx-auto mt-24 w-[min(92vw,440px)] card p-7 shadow-lift space-y-4">
+  <form id="settingsForm" class="relative mx-auto mt-16 w-[min(92vw,440px)] card p-7 shadow-lift space-y-4">
     <p class="label">Pengaturan</p>
     <h3 class="font-serif text-2xl">Atur jatah &amp; profil</h3>
     <div><label class="label">Nama panggilan</label><input name="user_name" class="field mt-2" maxlength="60"></div>
     <div><label class="label">Target maksimal jajan harian</label><input name="daily_limit" class="field mt-2 num" inputmode="numeric" data-rupiah required></div>
     <div><label class="label">Uang saku bulanan</label><input name="monthly_allowance" class="field mt-2 num" inputmode="numeric" data-rupiah></div>
+    <div><label class="label">Tanggal kiriman / uang saku masuk</label><select name="payday_day" class="field mt-2"></select></div>
+    <label class="flex items-start gap-3 text-sm cursor-pointer"><input type="checkbox" name="adaptive_limit" class="mt-1 accent-[#121316]">
+      <span><b>Limit Adaptif</b><br><span class="text-stone-500">Limit harian otomatis turun kalau saldo tidak cukup sampai tanggal kiriman.</span></span></label>
+    <label class="flex items-start gap-3 text-sm cursor-pointer"><input type="checkbox" name="night_guard" class="mt-1 accent-[#121316]">
+      <span><b>Peringatan Jam Rawan</b><br><span class="text-stone-500">Ingatkan “putuskan besok pagi” untuk belanja jam 22.00–05.00.</span></span></label>
     <div class="flex justify-end gap-2 pt-2"><button type="button" class="btn-ghost" data-close>Batal</button><button class="btn-primary">Simpan</button></div>
     <div class="pt-5 mt-2 border-t border-hairline">
       <p class="label">Data</p>
@@ -394,6 +430,17 @@
       </div>
     </div>
   </form>
+</div>
+
+<div id="modal-google" class="modal fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0 bg-obsidian/40 backdrop-blur-sm" data-close></div>
+  <div class="relative mx-auto mt-20 w-[min(92vw,520px)] card p-7 shadow-lift">
+    <p class="label">Login Google</p>
+    <h3 class="font-serif text-2xl mt-1">Login Google belum disetel</h3>
+    <p class="text-sm text-stone-600 mt-3 leading-relaxed">Supaya tombol <b>Masuk dengan Google</b> berfungsi, isi <code>GOOGLE_CLIENT_ID</code> dan <code>GOOGLE_CLIENT_SECRET</code> di file <code>.env</code> (lihat <code>.env.example</code> dan README bagian <i>Login Google</i>), lalu jalankan ulang server.</p>
+    <p class="text-sm text-stone-600 mt-3">Sementara itu, ClearSpend tetap bisa dipakai dalam <b>mode tamu</b>. Data yang kamu catat akan otomatis pindah ke akun Google pertama yang login di laptop ini.</p>
+    <div class="flex justify-end mt-5"><button type="button" class="btn-primary" data-close>Mengerti</button></div>
+  </div>
 </div>
 
 <div id="modal-quickbar" class="modal fixed inset-0 z-50 hidden">
@@ -654,6 +701,15 @@ function renderDaily(d, notify = false) {
   $('#heroLabel').textContent = d.remaining < 0 ? 'Lebih dari Jatah Hari Ini' : 'Sisa Jatah Jajan Hari Ini';
   animateMoney($('#heroRemaining'), Math.abs(d.remaining));
   const lim = $('#heroLimit'); lim.dataset.money = d.limit; lim.textContent = rp(d.limit);
+  const a = d.adaptive || {};
+  $('#heroLimitLabel').textContent = a.lowered ? 'dari limit adaptif' : 'dari target';
+  const tgt = $('#heroTarget');
+  tgt.hidden = !a.lowered;
+  tgt.dataset.money = d.target_limit || d.limit;
+  tgt.textContent = rp(d.target_limit || d.limit);
+  $('#adaptiveNote').hidden = !a.enabled || !a.message;
+  $('#adaptiveText').textContent = maskText(a.message || '');
+  renderNight(d.night);
   animateMoney($('#heroSpent'), d.spent);
   $('#heroPercent').textContent = `${Math.round(d.percent)}%`;
   const bar = $('#heroBar');
@@ -662,6 +718,10 @@ function renderDaily(d, notify = false) {
   const pill = $('#heroLevel');
   pill.className = `shrink-0 text-xs px-3 py-1.5 rounded-full border ${style.pillCls}`;
   pill.textContent = style.pill;
+  if (a.lowered && d.level === 'safe') {
+    pill.className = 'shrink-0 text-xs px-3 py-1.5 rounded-full border border-gold/50 text-gold bg-gold/10';
+    pill.textContent = 'Limit Adaptif aktif';
+  }
   $('#heroCount').textContent = d.count;
 
   const banner = $('#budgetBanner');
@@ -680,6 +740,14 @@ function renderDaily(d, notify = false) {
   if (notify && d.level !== 'safe') toast(maskText(d.message), d.level === 'over' ? 'danger' : 'warning', 7000);
 }
 
+/* ---------- Jam rawan ---------- */
+function renderNight(n) {
+  const b = $('#nightBanner');
+  if (!b) return;
+  b.hidden = !(n && n.active);
+  if (n && n.active) $('[data-night-text]', b).textContent = n.message;
+}
+
 /* ---------- Overview ---------- */
 function renderMonthCard(m) {
   animateMoney($('#monthBalance'), m.balance);
@@ -694,7 +762,8 @@ function renderMonthCard(m) {
 }
 function txRow(t, compact = true) {
   const sign = t.type === 'income' ? '+' : '-';
-  const meta = [t.category, t.mood, t.date_label].filter(Boolean).map(esc).join(' · ');
+  const when = t.time ? `${t.date_label} ${t.is_night ? '🌙' : ''}${t.time}` : t.date_label;
+  const meta = [t.category, t.mood, when].filter(Boolean).map(esc).join(' · ');
   return `<li class="py-3.5 flex items-center gap-4 group">
     <span class="w-10 h-10 shrink-0 rounded-xl bg-alabaster hairline grid place-items-center">${esc(t.emoji)}</span>
     <div class="flex-1 min-w-0">
@@ -735,6 +804,7 @@ function afterSaved(result, label) {
   if (t.type === 'expense' && result.daily) {
     renderDaily(result.daily, true);
   }
+  if (result.night_warning) toast(maskText(result.night_warning), 'warning', 9000);
   refreshAll();
 }
 
@@ -796,6 +866,9 @@ function openSettings() {
   f.user_name.value = s.user_name || '';
   setRupiahInput(f.daily_limit, s.daily_limit || 50000);
   setRupiahInput(f.monthly_allowance, s.monthly_allowance || 0);
+  f.payday_day.value = String(s.payday_day || 1);
+  f.adaptive_limit.checked = s.adaptive_limit !== false;
+  f.night_guard.checked = s.night_guard !== false;
   openModal('modal-settings');
 }
 $('#settingsBtn').addEventListener('click', openSettings);
@@ -807,10 +880,13 @@ $('#settingsForm').addEventListener('submit', async (e) => {
   try {
     const res = await api('/api/settings', {
       method: 'PUT',
-      json: { user_name: f.user_name.value.trim() || null, daily_limit: daily, monthly_allowance: parseRupiah(f.monthly_allowance.value) },
+      json: {
+        user_name: f.user_name.value.trim() || null, daily_limit: daily, monthly_allowance: parseRupiah(f.monthly_allowance.value),
+        payday_day: Number(f.payday_day.value) || 1, adaptive_limit: f.adaptive_limit.checked, night_guard: f.night_guard.checked,
+      },
     });
     closeModal('modal-settings');
-    toast(`Target jajan harian kini ${rp(res.daily_limit)}.`, 'success');
+    toast(`Pengaturan tersimpan. Limit hari ini ${rp(res.daily.limit)}${res.daily.adaptive && res.daily.adaptive.lowered ? ' (adaptif)' : ''}.`, 'success');
     refreshAll();
   } catch (err) { toast(err.message, 'danger'); }
 });
@@ -900,7 +976,7 @@ async function loadTransactions() {
 
     $('#txTable').innerHTML = list.items.length ? list.items.map((t) => `
       <tr class="group">
-        <td class="py-3 text-stone-500 whitespace-nowrap">${esc(t.date_label)}</td>
+        <td class="py-3 text-stone-500 whitespace-nowrap">${esc(t.date_label)}${t.time ? `<span class="block text-[11px] ${t.is_night ? 'text-crimson font-medium' : 'text-stone-400'}">${t.is_night ? '🌙 ' : ''}${esc(t.time)}</span>` : ''}</td>
         <td class="py-3 font-medium max-w-[220px] truncate">${esc(t.title)}</td>
         <td class="py-3 whitespace-nowrap">${esc(t.emoji)} ${esc(t.category)}</td>
         <td class="py-3 text-stone-500 whitespace-nowrap">${esc(t.mood || '—')}</td>
@@ -1295,6 +1371,19 @@ function insightCard(i) {
     <p class="text-sm text-stone-600 mt-1.5 leading-relaxed chart-sensitive">${esc(i.body)}</p>
   </div>`;
 }
+function renderHours(sum) {
+  const hours = sum.hours || [];
+  const max = Math.max(1, ...hours.map((h) => h.amount));
+  $('#hourBars').innerHTML = hours.map((h) => {
+    const pct = h.amount ? Math.max(4, Math.round(h.amount / max * 100)) : 2;
+    const color = h.amount ? (h.is_night ? '#DC2626' : '#C5A059') : '#E7E5E4';
+    return `<div class="flex-1 rounded-t" style="height:${pct}%;background:${color}" title="${String(h.hour).padStart(2, '0')}.00 · ${rp(h.amount)}"></div>`;
+  }).join('');
+  const n = sum.night || {};
+  $('#hourCaption').innerHTML = n.count
+    ? `🌙 Jam rawan: <b>${n.count} transaksi</b> · ${money(n.amount)} (${n.share}% pengeluaran fleksibel)${n.impulsive_count ? ` · <span class="text-crimson">${n.impulsive_count} belanja impulsif</span>` : ''}`
+    : 'Tidak ada transaksi di jam rawan bulan ini. 👏';
+}
 async function loadAnalytics() {
   try {
     if (!$('#anMonth').options.length) await loadMonths();
@@ -1307,6 +1396,7 @@ async function loadAnalytics() {
     renderSankey(flow);
     renderCharts(sum);
     $('#insightList').innerHTML = ins.map(insightCard).join('');
+    renderHours(sum);
     const totalMood = sum.moods.reduce((a, m) => a + m.amount, 0);
     renderBars($('#moodBars'), sum.moods, 'mood', totalMood, null);
   } catch (err) { toast(err.message, 'danger'); }
@@ -1338,7 +1428,9 @@ checkoutForm.addEventListener('submit', async (e) => {
         <p class="text-[11px] uppercase tracking-[0.22em] text-stone-400">Hasil Kalkulator</p>
         <span class="text-xs px-3 py-1 rounded-full font-semibold" style="background:${VERDICT[r.level]}22;color:${VERDICT[r.level]};border:1px solid ${VERDICT[r.level]}55">${esc(r.verdict)}</span>
       </div>
+      ${r.night && r.night.active ? `<div class="mt-5 rounded-xl border border-gold/40 bg-gold/10 px-4 py-3 text-sm text-stone-100">${esc(r.night.message)}</div>` : ''}
       <p class="font-serif text-3xl md:text-[2.1rem] leading-tight mt-5 chart-sensitive">${esc(r.headline)}</p>
+      ${r.adaptive_lowered ? `<p class="text-xs text-stone-400 mt-2">Dihitung dengan limit adaptif ${money(r.daily_limit)}/hari (target ${money(r.target_limit)}).</p>` : ''}
       <div class="mt-7 grid grid-cols-3 gap-3 text-center">
         <div class="rounded-xl bg-white/[0.04] border border-white/10 p-4"><p class="font-serif text-3xl text-gold num">${fmtNum(r.days_of_daily_budget)}</p><p class="text-xs text-stone-400 mt-1">hari jatah jajan</p></div>
         <div class="rounded-xl bg-white/[0.04] border border-white/10 p-4"><p class="font-serif text-3xl num">${fmtNum(r.days_of_food)}</p><p class="text-xs text-stone-400 mt-1">hari jatah makan</p></div>
@@ -1375,7 +1467,20 @@ checkoutForm.addEventListener('submit', async (e) => {
   loadPresets();
   loadBills();
   loadInsightMini();
+  for (let d = 1; d <= 28; d++) $('#settingsForm').payday_day.insertAdjacentHTML('beforeend', `<option value="${d}">Tanggal ${d}</option>`);
   setTab((location.hash || '#ringkasan').slice(1));
+  // Notifikasi hasil login Google (?login=...)
+  const loginState = new URLSearchParams(location.search).get('login');
+  const LOGIN_MSG = {
+    success: ['Berhasil masuk dengan Google. Data kamu kini tersimpan di akunmu ✨', 'success'],
+    logout: ['Kamu sudah keluar. Sekarang dalam mode tamu.', 'info'],
+    cancelled: ['Login Google dibatalkan.', 'info'],
+    failed: ['Login Google gagal. Cek koneksi internet & pengaturan .env, lalu coba lagi.', 'danger'],
+    invalid: ['Sesi login kedaluwarsa. Silakan coba masuk lagi.', 'warning'],
+  };
+  if (loginState === 'unconfigured') openModal('modal-google');
+  else if (LOGIN_MSG[loginState]) toast(LOGIN_MSG[loginState][0], LOGIN_MSG[loginState][1], 5000);
+  if (loginState) history.replaceState(null, '', location.pathname + location.hash);
 })();
 </script>
 {% endblock %}
