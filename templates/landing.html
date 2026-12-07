@@ -10,6 +10,11 @@
     <nav class="flex items-center gap-6 text-sm text-stone-600">
       <a href="#fitur" class="hidden sm:inline hover:text-obsidian transition">Fitur</a>
       <a href="#cara" class="hidden sm:inline hover:text-obsidian transition">Cara Kerja</a>
+      {% if me and me.logged_in %}
+      <span class="hidden md:inline text-stone-500">Halo, {{ me.name }}</span>
+      {% else %}
+      <a href="/auth/google/login" class="flex items-center gap-2 px-4 py-2 rounded-full hairline bg-white text-obsidian hover:border-stone-400 transition"><svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-2.9-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg><span class="hidden sm:inline">Masuk dengan Google</span></a>
+      {% endif %}
       <a href="/dashboard" class="px-4 py-2 rounded-full bg-obsidian text-white hover:bg-charcoal transition">Buka Dashboard</a>
     </nav>
   </header>
@@ -29,7 +34,11 @@
         <a href="/dashboard" class="group px-6 py-3.5 rounded-full bg-obsidian text-white font-medium shadow-lift hover:bg-charcoal transition">
           Mulai Atur Uang Saku <span class="inline-block transition group-hover:translate-x-1">→</span>
         </a>
+        {% if me and me.logged_in %}
         <a href="#fitur" class="px-6 py-3.5 rounded-full hairline bg-white text-obsidian font-medium hover:border-stone-400 transition">Jelajahi Fitur</a>
+        {% else %}
+        <a href="/auth/google/login" class="flex items-center gap-2 px-6 py-3.5 rounded-full hairline bg-white text-obsidian font-medium hover:border-stone-400 transition"><svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-2.9-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg> Masuk dengan Google</a>
+        {% endif %}
       </div>
       <div class="mt-10 flex items-center gap-8 text-sm text-stone-500">
         <div><p class="font-serif text-3xl text-obsidian num">4</p><p>cara catat instan</p></div>
@@ -94,14 +103,16 @@
   <section id="fitur" class="max-w-6xl mx-auto px-6 py-20">
     <p class="text-xs uppercase tracking-[0.28em] text-gold font-semibold">Fitur Inti</p>
     <h2 class="font-serif text-4xl md:text-5xl tracking-tight mt-4 max-w-2xl">Dirancang dengan psikologi perilaku, bukan sekadar pencatat.</h2>
-    <div class="mt-12 grid md:grid-cols-3 gap-px bg-hairline rounded-2xl overflow-hidden hairline">
+    <div class="mt-12 grid md:grid-cols-2 lg:grid-cols-4 gap-px bg-hairline rounded-2xl overflow-hidden hairline">
       {% for no, title, desc in [
-        ("01", "Daily Budget Guard", "Batas jajan harian dengan notifikasi lembut di 80% dan peringatan tegas saat terlewati."),
-        ("02", "Tagihan Mendatang", "Hitung mundur H-sekian untuk kos, WiFi, kas himpunan, Spotify. Tandai lunas sekali klik."),
-        ("03", "Peta Aliran Uang", "Sankey cashflow dari uang saku ke tiap pos, menyorot pos yang paling boros."),
-        ("04", "Sebelum Checkout", "Harga barang diterjemahkan jadi “berapa hari jatah jajan” sebelum kamu menekan bayar."),
-        ("05", "Mood & Insight", "Tag Lapar Mata, Stres Tugas, Nugas di Kafe — lalu temukan kebocoran terbesarmu."),
-        ("06", "Mode Privasi", "Satu klik (Alt+P) menyamarkan semua nominal jadi Rp •••••• saat di kampus atau kafe."),
+        ("01", "Limit Adaptif", "Saldo menipis? Limit harian otomatis turun agar cukup sampai tanggal kiriman — lengkap dengan prediksi tanggal uang habis."),
+        ("02", "Peringatan Jam Rawan", "Checkout jam 22.00–05.00 lebih sering impulsif. ClearSpend mengingatkan: masukkan keranjang, putuskan besok pagi."),
+        ("03", "Tagihan Mendatang", "Hitung mundur H-sekian untuk kos, WiFi, kas himpunan, Spotify. Tandai lunas sekali klik."),
+        ("04", "Peta Aliran Uang", "Sankey cashflow dari uang saku ke tiap pos, menyorot pos yang paling boros."),
+        ("05", "Sebelum Checkout", "Harga barang diterjemahkan jadi “berapa hari jatah jajan” sebelum kamu menekan bayar."),
+        ("06", "Mood & Insight", "Tag Lapar Mata, Stres Tugas, Nugas di Kafe — lalu temukan kebocoran terbesarmu."),
+        ("07", "Mode Privasi", "Satu klik (Alt+P) menyamarkan semua nominal jadi Rp •••••• saat di kampus atau kafe."),
+        ("08", "Login Google", "Masuk dengan akun Google — setiap akun punya catatan keuangannya sendiri, tersimpan aman."),
       ] %}
       <div class="bg-white p-8">
         <p class="font-serif text-gold text-xl num">{{ no }}</p>
