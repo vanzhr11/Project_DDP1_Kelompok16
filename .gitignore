@@ -18,3 +18,4 @@ env/
 .DS_Store
 Thumbs.db
 .env
+.secret_key
